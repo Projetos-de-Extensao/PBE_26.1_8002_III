@@ -40,6 +40,10 @@ function LoginPage() {
   // Primeiro acesso state
   const [showPrimeiroAcesso, setShowPrimeiroAcesso] = useState(false);
   const [showEsqueci, setShowEsqueci] = useState(false);
+  // A página chega pronta do servidor, mas o formulário só funciona depois que o
+  // JavaScript carrega. Até lá o botão fica desabilitado (evita login "perdido" em rede lenta).
+  const [pronto, setPronto] = useState(false);
+  useEffect(() => setPronto(true), []);
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
 
@@ -255,8 +259,8 @@ function LoginPage() {
                   </div>
                 </div>
 
-                <Button type="submit" className="w-full gap-2" disabled={loading}>
-                  {loading ? (
+                <Button type="submit" className="w-full gap-2" disabled={loading || !pronto}>
+                  {loading || !pronto ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
                   ) : (
                     <GraduationCap className="h-4 w-4" />

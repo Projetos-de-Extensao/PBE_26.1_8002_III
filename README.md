@@ -152,10 +152,20 @@ npm run dev                               # http://localhost:5173
 uv run pytest                             # testes da API
 
 cd frontend/ibintern
-npm run lint && npx tsc --noEmit && npm run build
+npm run lint && npx tsc --noEmit          # qualidade e tipos do front
+npm test                                  # testes unitários do front (Vitest)
+npm run build                             # build de produção
 ```
 
-O GitHub Actions roda tudo isso em todo push e pull request para `main` e `develop`.
+**Testes de ponta a ponta (Playwright):** com a API rodando com o `seed.py` e o front em `npm run dev`:
+
+```bash
+cd frontend/ibintern
+npx playwright install chromium           # uma vez (ou use um navegador já instalado: PW_CHANNEL=msedge)
+npm run test:e2e
+```
+
+O GitHub Actions roda tudo isso, inclusive os testes de ponta a ponta, em todo push e pull request para `main` e `develop`.
 
 ### Documentação (MkDocs)
 

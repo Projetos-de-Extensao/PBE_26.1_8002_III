@@ -29,6 +29,7 @@ import {
   AlertCircle,
 } from "lucide-react";
 import { toast } from "sonner";
+import { formatarData, proximoPasso, type Passo, type Tom } from "@/lib/estagio";
 import {
   processos as processosApi,
   contratos as contratosApi,
@@ -290,101 +291,6 @@ function DashboardAluno() {
 }
 
 /* ── Processo Card with Detail + Roadmap ─────────────────────── */
-function formatarData(valor: string): string {
-  const data = new Date(valor.length === 10 ? `${valor}T00:00:00` : valor);
-  return Number.isNaN(data.getTime()) ? valor : data.toLocaleDateString("pt-BR");
-}
-
-type Tom = "acao" | "aguardando" | "problema" | "concluido";
-
-interface Passo {
-  tom: Tom;
-  titulo: string;
-  texto: string;
-  motivo?: string;
-  acao?: "contrato" | "relatorio";
-}
-
-function ultimaJustificativa(
-  doc: { historico?: { justificativa?: string; observacoes?: string }[] } | null,
-) {
-  const historico = doc?.historico ?? [];
-  const ultimo = historico[historico.length - 1];
-  return ultimo?.justificativa || ultimo?.observacoes || undefined;
-}
-
-/** Traduz a situação do processo em uma orientação simples do que o aluno precisa fazer agora. */
-function proximoPasso(
-  processo: Processo,
-  contrato: NestedContrato | null,
-  relatorio: NestedRelatorio | null,
-): Passo {
-  if (processo.status === "concluido") {
-    return {
-      tom: "concluido",
-      titulo: "Estágio concluído",
-      texto: "Seu relatório foi aprovado e o processo está encerrado. Não há nada pendente.",
-    };
-  }
-  if (processo.status === "cancelado") {
-    return {
-      tom: "problema",
-      titulo: "Processo cancelado",
-      texto:
-        "Este processo foi encerrado. Se você vai estagiar em outra empresa, inicie um novo processo.",
-    };
-  }
-  if (!contrato) {
-    return {
-      tom: "acao",
-      titulo: "Envie o contrato de estágio (TCE)",
-      texto:
-        "Envie o PDF do Termo de Compromisso de Estágio assinado por você e pela empresa, com o plano de atividades e a apólice de seguro. O Ibmec assina por último.",
-      acao: "contrato",
-    };
-  }
-  if (contrato.status === "reprovado") {
-    return {
-      tom: "problema",
-      titulo: "Contrato reprovado: corrija e envie de novo",
-      texto: "Veja o motivo abaixo, ajuste o documento com a empresa e envie a nova versão.",
-      motivo: ultimaJustificativa(contrato),
-      acao: "contrato",
-    };
-  }
-  if (contrato.status !== "aprovado") {
-    return {
-      tom: "aguardando",
-      titulo: "Contrato em análise pela Secretaria",
-      texto:
-        "Você não precisa fazer nada agora. Você receberá um e-mail quando a análise terminar.",
-    };
-  }
-  if (!relatorio) {
-    return {
-      tom: "acao",
-      titulo: "Contrato aprovado: envie o relatório de estágio",
-      texto:
-        "Envie o relatório em PDF em até 30 dias após a aprovação do contrato. Depois desse prazo, ele é marcado como fora do prazo.",
-      acao: "relatorio",
-    };
-  }
-  if (relatorio.status === "reprovado") {
-    return {
-      tom: "problema",
-      titulo: "Relatório reprovado: ajuste e envie de novo",
-      texto: "Veja o motivo abaixo, faça os ajustes e envie a nova versão do relatório.",
-      motivo: ultimaJustificativa(relatorio),
-      acao: "relatorio",
-    };
-  }
-  return {
-    tom: "aguardando",
-    titulo: "Relatório em avaliação pela Coordenação",
-    texto: "Você não precisa fazer nada agora. Você receberá um e-mail com o resultado.",
-  };
-}
-
 const TOM_ESTILO: Record<Tom, { caixa: string; icone: typeof Upload }> = {
   acao: { caixa: "border-primary/30 bg-primary/5", icone: Upload },
   aguardando: { caixa: "border-border bg-card-alt/50", icone: Clock },

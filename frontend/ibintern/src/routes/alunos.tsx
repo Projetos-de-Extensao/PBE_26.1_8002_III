@@ -27,6 +27,7 @@ import {
 import { Plus, Search, UserPlus, MoreVertical, Eye, FileText, Loader2 } from "lucide-react";
 import { StatusBadge } from "@/components/app-shell";
 import { toast } from "sonner";
+import { situacaoDoAluno } from "@/lib/estagio";
 import { alunos as alunosApi, processos as processosApi } from "@/lib/api/endpoints";
 import type { Aluno, NestedProcesso } from "@/lib/api/types";
 import { STATUS_PROCESSO_LABEL } from "@/lib/api/types";
@@ -72,13 +73,6 @@ const schema = z.object({
   periodo: z.coerce.number().min(1).max(10),
 });
 type FormData = z.infer<typeof schema>;
-
-/** Situação do estágio do aluno, pelo processo mais recente. */
-function situacaoDoAluno(aluno: Aluno): string {
-  const processos = aluno.processos ?? [];
-  if (processos.length === 0) return "sem_processo";
-  return [...processos].sort((x, y) => y.id - x.id)[0].status;
-}
 
 const FILTROS_SITUACAO: { id: string; label: string }[] = [
   { id: "todos", label: "Todos" },

@@ -74,3 +74,6 @@ frontend/ibintern/.nitro/
 frontend/ibintern/.vinxi/
 frontend/ibintern/.tanstack/
 frontend/ibintern/.env
+frontend/ibintern/test-results/
+frontend/ibintern/playwright-report/
+frontend/ibintern/blob-report/

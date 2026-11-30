@@ -89,7 +89,7 @@ function tryRefreshToken(): Promise<boolean> {
  * Monta uma mensagem legível a partir dos formatos de erro do DRF:
  * {detail}, {campo: ["msg"]}, {non_field_errors: [...]}, {campo: "msg"}.
  */
-function mensagemDeErro(body: Record<string, unknown>, status: number): string {
+export function mensagemDeErro(body: Record<string, unknown>, status: number): string {
   const texto = (v: unknown): string | undefined => {
     if (typeof v === "string") return v;
     if (Array.isArray(v) && v.length > 0) return texto(v[0]);

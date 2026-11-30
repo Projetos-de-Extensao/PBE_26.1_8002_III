@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Search, CheckCircle2, XCircle, FileText, Inbox, Loader2 } from "lucide-react";
 import { toast } from "sonner";
+import { descricaoPendencia, precisaDeAcao } from "@/lib/estagio";
 import {
   processos as processosApi,
   contratos as contratosApi,
@@ -37,31 +38,6 @@ const STATUS_FILTRAVEIS = [
   "concluido",
   "cancelado",
 ] as const;
-
-const CONTRATO_AGUARDANDO = ["pendente", "analise_sec"];
-const RELATORIO_AGUARDANDO = ["aguardando_validacao", "pendente", "analise_coord"];
-
-/** O processo depende de uma ação de quem está logado? */
-function precisaDeAcao(p: Processo, role: Role | undefined): boolean {
-  if (role === "secretaria") {
-    return (
-      p.status === "pendente" || (!!p.contrato && CONTRATO_AGUARDANDO.includes(p.contrato.status))
-    );
-  }
-  if (role === "coordenador") {
-    const relatorios = p.relatorios ?? [];
-    const ultimo = relatorios[relatorios.length - 1];
-    return !!ultimo && RELATORIO_AGUARDANDO.includes(ultimo.status);
-  }
-  return false;
-}
-
-function descricaoPendencia(p: Processo, role: Role | undefined): string | null {
-  if (!precisaDeAcao(p, role)) return null;
-  return role === "secretaria"
-    ? "Contrato aguardando sua análise"
-    : "Relatório aguardando sua avaliação";
-}
 
 export function InboxView({
   title,
