@@ -74,7 +74,9 @@ services:
         condition: service_healthy
 
   frontend:
-    build: ./frontend/ibintern
+    build:
+      context: ./frontend/ibintern
+      target: dev
     container_name: pbe-frontend
     ports:
       - "5173:5173"

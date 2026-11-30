@@ -182,4 +182,6 @@ Detalhes e pendências que dependem da instituição: [docs/Transicao/operacao_l
   Variáveis obrigatórias: `DJANGO_SECRET_KEY`, `DEBUG=False`, `ALLOWED_HOSTS`, `DATABASE_URL`, `CORS_ALLOWED_ORIGINS` (URL do front) e `GEMINI_API_KEY`.
   Recomendadas para pico de acesso: `REDIS_URL` e `WEB_CONCURRENCY`; com o pooler do Supabase (porta 6543), `DB_TRANSACTION_POOLER=True`.
 - **Imagem Docker da API:** o `Dockerfile` roda `migrate` e `gunicorn` (com arquivos estáticos servidos pelo WhiteNoise).
-- **Front-end:** defina `VITE_API_BASE_URL` com a URL pública da API antes do build.
+- **Front-end:** é um servidor Node com renderização no servidor (SSR). `npm run build` gera a pasta `.output/` e `npm start` sobe o site (porta `PORT`, padrão 3000).
+  Defina `VITE_API_BASE_URL` com a URL pública da API **antes do build** e inclua a URL do front em `CORS_ALLOWED_ORIGINS` e `FRONTEND_URL` da API.
+  Com Docker: `docker build --target prod --build-arg VITE_API_BASE_URL=https://sua-api -t ibintern-front frontend/ibintern`.

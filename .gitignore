@@ -70,6 +70,7 @@ docs/assets/Diagramas/out/
 frontend/ibintern/node_modules/
 frontend/ibintern/dist/
 frontend/ibintern/.output/
+frontend/ibintern/.nitro/
 frontend/ibintern/.vinxi/
 frontend/ibintern/.tanstack/
 frontend/ibintern/.env
