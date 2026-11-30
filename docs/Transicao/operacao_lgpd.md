@@ -35,7 +35,7 @@ Os registros não podem ser alterados nem apagados pela aplicação.
 | **Redis** como cache compartilhado (`REDIS_URL`) | Todos os processos da API e o worker usam o mesmo cache. Sem Redis, cada processo tem o seu cache em memória. |
 | **Indicadores do dashboard em cache** | A consulta mais pesada da API. Medição local com os dados de teste: de 25 consultas ao banco e ~12 ms por requisição para nenhuma consulta e <1 ms. O cache é invalidado na hora em que qualquer aluno, processo, contrato, relatório ou avaliação muda; o tempo máximo é `CACHE_TTL_INDICADORES` (padrão 300 s). |
 | **Limite de requisições** (throttling) | Usa o cache; com Redis o limite vale para a API inteira, não por processo. |
-| **Feature flags** | Ficam em cache e passam a ser consistentes entre a API e o worker. |
+| **Feature flags** | Gravadas no cache ao salvar (validade de 24 h) e removidas do cache ao apagar ou renomear; consistentes entre a API e o worker. |
 | **Conexões com o banco reaproveitadas** (`DB_CONN_MAX_AGE`) | Menos tempo abrindo conexão a cada requisição. Com o pooler do Supabase em modo transaction (porta 6543), use `DB_TRANSACTION_POOLER=True`. |
 | **Gunicorn com vários workers** (`WEB_CONCURRENCY`) | Atende requisições em paralelo. |
 | **Front: cache das consultas por 30 s** e sem recarregar ao trocar de aba | Reduz requisições repetidas em momentos de muito uso. |

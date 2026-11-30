@@ -182,3 +182,34 @@ class TestFeatureFlagIntegration:
             )
             assert response.status_code == 201
             mock_delay.assert_not_called()
+
+
+@pytest.mark.django_db
+class TestInvalidacaoCacheFeatureFlag:
+    def test_apagar_flag_remove_do_cache(self):
+        from django.core.cache import cache
+        flag = FeatureFlag.objects.create(name="flag_apagada", is_enabled=True)
+        assert FeatureFlag.objects.is_active("flag_apagada") is True
+        flag.delete()
+        assert cache.get("feature_flag:flag_apagada") is None
+        assert FeatureFlag.objects.is_active("flag_apagada") is False
+
+    def test_apagar_em_lote_remove_do_cache(self):
+        FeatureFlag.objects.create(name="lote_a", is_enabled=True)
+        FeatureFlag.objects.create(name="lote_b", is_enabled=True)
+        FeatureFlag.objects.filter(name__startswith="lote_").delete()
+        assert FeatureFlag.objects.is_active("lote_a") is False
+        assert FeatureFlag.objects.is_active("lote_b") is False
+
+    def test_renomear_flag_invalida_o_nome_antigo(self):
+        flag = FeatureFlag.objects.create(name="nome_antigo", is_enabled=True)
+        flag.name = "nome_novo"
+        flag.save()
+        assert FeatureFlag.objects.is_active("nome_antigo") is False
+        assert FeatureFlag.objects.is_active("nome_novo") is True
+
+    def test_cache_da_flag_tem_validade(self):
+        from unittest.mock import patch
+        with patch("django.core.cache.cache.set") as cache_set:
+            FeatureFlag.objects.create(name="com_validade", is_enabled=True)
+        assert cache_set.call_args.kwargs["timeout"] == FeatureFlag.CACHE_TIMEOUT

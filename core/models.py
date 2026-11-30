@@ -211,7 +211,7 @@ class Horarios(models.Model):
 
 
 # Sinais para regras de negócio automatizadas
-from django.db.models.signals import m2m_changed
+from django.db.models.signals import m2m_changed, post_delete
 from django.dispatch import receiver
 
 @receiver(m2m_changed, sender=Contrato.horarios_atividade.through)
@@ -287,10 +287,24 @@ class FeatureFlag(models.Model):
     def __str__(self) -> str:
         return f"{self.name} ({'Ativa' if self.is_enabled else 'Inativa'})"
 
+    CACHE_TIMEOUT = 86400  # 24 h: mesma validade usada na leitura (cache-aside)
+
+    @staticmethod
+    def chave_cache(nome: str) -> str:
+        return f"feature_flag:{nome}"
+
     def save(self, *args, **kwargs):
-        super().save(*args, **kwargs)
+        """Write-through: grava no banco e atualiza o cache na hora."""
         from django.core.cache import cache
-        cache.set(f"feature_flag:{self.name}", self.is_enabled, timeout=None)
+        nome_anterior = (
+            FeatureFlag.objects.filter(pk=self.pk).values_list('name', flat=True).first()
+            if self.pk else None
+        )
+        super().save(*args, **kwargs)
+        if nome_anterior and nome_anterior != self.name:
+            # Flag renomeada: o nome antigo não pode continuar valendo pelo cache.
+            cache.delete(self.chave_cache(nome_anterior))
+        cache.set(self.chave_cache(self.name), self.is_enabled, timeout=self.CACHE_TIMEOUT)
 
     @classmethod
     def is_active(cls, flag_name: str) -> bool:
@@ -302,15 +316,15 @@ class FeatureFlag(models.Model):
         4. Se não encontrar, retorna False.
         """
         from django.core.cache import cache
-        cache_key = f"feature_flag:{flag_name}"
+        cache_key = cls.chave_cache(flag_name)
         cached_val = cache.get(cache_key)
         if cached_val is not None:
             return bool(cached_val)
 
         try:
             flag = cls.objects.get(name=flag_name)
-            # Salva no Redis (Django Cache) por 24 horas (86400 segundos)
-            cache.set(cache_key, flag.is_enabled, timeout=86400)
+            # Salva no Redis (Django Cache) por 24 horas
+            cache.set(cache_key, flag.is_enabled, timeout=cls.CACHE_TIMEOUT)
             return flag.is_enabled
         except cls.DoesNotExist:
             return False
@@ -399,3 +413,13 @@ class RegistroAuditoria(models.Model):
 
     def delete(self, *args, **kwargs):
         raise ProtectedError("Registros de auditoria não podem ser apagados.", set())
+
+
+@receiver(post_delete, sender=FeatureFlag)
+def limpar_cache_feature_flag(sender, instance, **kwargs):
+    """
+    Flag apagada (inclusive pela ação em lote do admin) sai do cache na hora;
+    sem isso ela continuaria valendo até o cache expirar.
+    """
+    from django.core.cache import cache
+    cache.delete(FeatureFlag.chave_cache(instance.name))
