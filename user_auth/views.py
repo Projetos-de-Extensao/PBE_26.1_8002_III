@@ -6,8 +6,13 @@ from rest_framework.response import Response
 from rest_framework import status
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework_simplejwt.tokens import RefreshToken
+from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
-from core.models import Aluno, Coordenador, Secretaria
+from django.contrib.auth import get_user_model
+from django.conf import settings
+from django.utils import timezone
+from core import auditoria
+from core.models import Aluno, Coordenador, Secretaria, RegistroAuditoria
 
 from .serializers import (
     LoginRequestSerializer,
@@ -15,6 +20,7 @@ from .serializers import (
     PrimeiroAcessoRequestSerializer,
     MessageResponseSerializer,
     LogoutRequestSerializer,
+    AceiteTermosRequestSerializer,
     UserMeSerializer,
 )
 
@@ -47,6 +53,10 @@ class LoginAPIView(APIView):
 
         user = authenticate(request, username=username, password=password)
         if user is None:
+            auditoria.registrar(
+                request, RegistroAuditoria.Acao.LOGIN_FALHOU,
+                usuario=get_user_model().objects.filter(matricula=username).first(),
+            )
             return Response(
                 {"detail": "Matrícula ou senha inválidos.", "code": "invalid_credentials"},
                 status=status.HTTP_401_UNAUTHORIZED,
@@ -69,6 +79,7 @@ class LoginAPIView(APIView):
             )
 
         refresh = RefreshToken.for_user(user)
+        auditoria.registrar(request, RegistroAuditoria.Acao.LOGIN, usuario=user)
         return Response(
             {
                 "access": str(refresh.access_token),
@@ -117,6 +128,7 @@ class PrimeiroAcessoAPIView(APIView):
         user.set_password(new_password)
         user.precisa_redefinir_senha = False
         user.save(update_fields=["password", "precisa_redefinir_senha"])
+        auditoria.registrar(request, RegistroAuditoria.Acao.SENHA_DEFINIDA, usuario=user)
 
         return Response(
             {"detail": "Senha redefinida com sucesso. Faça login para continuar."},
@@ -144,6 +156,10 @@ class LogoutAPIView(APIView):
         try:
             token = RefreshToken(refresh_token)
             token.blacklist()
+            auditoria.registrar(
+                request, RegistroAuditoria.Acao.LOGOUT,
+                usuario=get_user_model().objects.filter(pk=token.get("user_id")).first(),
+            )
         except Exception:
             return Response(
                 {"detail": "Token inválido ou já expirado.", "code": "invalid_token"},
@@ -199,6 +215,60 @@ class MeAPIView(APIView):
             "nome": usuario_dominio.nome,
             "email": usuario_dominio.email,
             "matricula": usuario_dominio.matricula,
-            "role": role
+            "role": role,
+            "aceite_lgpd": _termos_aceitos(request.user),
+            "aceite_lgpd_em": request.user.aceite_lgpd_em,
+            "versao_termos": settings.LGPD_VERSAO_TERMOS,
         })
         return Response(serializer.data, status=status.HTTP_200_OK)
+
+
+def _termos_aceitos(user) -> bool:
+    """O aceite só vale para a versão vigente dos termos."""
+    return bool(user.aceite_lgpd and user.versao_termos_aceita == settings.LGPD_VERSAO_TERMOS)
+
+
+class AceiteTermosAPIView(APIView):
+    """Registra o aceite dos Termos de Uso e da Política de Privacidade (LGPD, art. 7º e 8º)."""
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(
+        summary="Aceitar termos de uso e política de privacidade",
+        request=AceiteTermosRequestSerializer,
+        responses={200: MessageResponseSerializer},
+    )
+    def post(self, request):
+        serializer = AceiteTermosRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        if not serializer.validated_data["aceito"]:
+            return Response(
+                {"detail": "É preciso aceitar os termos para usar o sistema.", "code": "termos_recusados"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        user = request.user
+        user.aceite_lgpd = True
+        user.aceite_lgpd_em = timezone.now()
+        user.versao_termos_aceita = settings.LGPD_VERSAO_TERMOS
+        user.save(update_fields=["aceite_lgpd", "aceite_lgpd_em", "versao_termos_aceita"])
+        auditoria.registrar(
+            request, RegistroAuditoria.Acao.TERMOS_ACEITOS, versao=settings.LGPD_VERSAO_TERMOS,
+        )
+        return Response({"detail": "Termos aceitos."}, status=status.HTTP_200_OK)
+
+
+class MeusDadosAPIView(APIView):
+    """
+    Direito de acesso e portabilidade do titular (LGPD, art. 18, II e V):
+    devolve, em JSON, todos os dados pessoais que o sistema guarda sobre o usuário logado.
+    """
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(summary="Exportar meus dados (LGPD)", responses={200: OpenApiTypes.OBJECT})
+    def get(self, request):
+        from core.services.meus_dados import exportar_dados_do_titular
+
+        dados = exportar_dados_do_titular(request.user)
+        auditoria.registrar(request, RegistroAuditoria.Acao.DADOS_EXPORTADOS)
+        response = Response(dados, status=status.HTTP_200_OK)
+        response["Content-Disposition"] = 'attachment; filename="meus-dados-ibintern.json"'
+        return response

@@ -21,10 +21,11 @@ class Usuario(AbstractUser):
     matricula = models.CharField(max_length=30, unique=True, db_index=True, verbose_name="Matrícula")    
     nome = models.CharField(max_length=255, verbose_name="Nome")
     email = models.EmailField(verbose_name="E-mail", validators=[validar_email_institucional], default="")
-    senha = models.CharField(max_length=255, verbose_name="Senha")
     unidade = models.CharField(max_length=15, choices=Unidade)
     precisa_redefinir_senha = models.BooleanField(default=True, verbose_name="Precisa redefinir senha?")
     aceite_lgpd = models.BooleanField(default=False, verbose_name="Aceite dos Termos de Uso e LGPD")
+    aceite_lgpd_em = models.DateTimeField(null=True, blank=True, verbose_name="Data do aceite dos termos")
+    versao_termos_aceita = models.CharField(max_length=20, blank=True, default="", verbose_name="Versão dos termos aceita")
 
     USERNAME_FIELD = 'matricula'
     REQUIRED_FIELDS = ['nome', 'email']
@@ -234,6 +235,8 @@ def verificar_conflito_grade(sender, instance, action, **kwargs):
         if instance.conflito_grade != conflito:
             instance.conflito_grade = conflito
             Contrato.objects.filter(id=instance.id).update(conflito_grade=conflito)
+            from .cache import invalidar_indicadores
+            invalidar_indicadores()
 
 
 class FeatureFlagManager(models.Manager):
@@ -344,3 +347,53 @@ class EmailLog(models.Model):
 
     def __str__(self):
         return f"[{self.status}] {self.assunto} → {self.destinatario}"
+
+
+class RegistroAuditoria(models.Model):
+    """
+    Trilha de auditoria das operações relevantes (LGPD, art. 37: registro das
+    operações de tratamento de dados pessoais). Guarda quem fez o quê, quando e de onde.
+    Os registros não podem ser alterados nem apagados pela aplicação.
+    """
+
+    class Acao(models.TextChoices):
+        LOGIN = 'login', 'Login'
+        LOGIN_FALHOU = 'login_falhou', 'Tentativa de login sem sucesso'
+        LOGOUT = 'logout', 'Logout'
+        SENHA_DEFINIDA = 'senha_definida', 'Senha definida no primeiro acesso'
+        TERMOS_ACEITOS = 'termos_aceitos', 'Aceite dos termos de uso e privacidade'
+        DADOS_EXPORTADOS = 'dados_exportados', 'Exportação dos próprios dados (LGPD)'
+        ALUNO_CRIADO = 'aluno_criado', 'Aluno cadastrado'
+        ALUNO_ALTERADO = 'aluno_alterado', 'Cadastro de aluno alterado'
+        PROCESSO_CRIADO = 'processo_criado', 'Processo iniciado'
+        PROCESSO_ALTERADO = 'processo_alterado', 'Processo alterado'
+        CONTRATO_ENVIADO = 'contrato_enviado', 'Contrato enviado'
+        CONTRATO_ALTERADO = 'contrato_alterado', 'Dados do contrato alterados'
+        CONTRATO_AVALIADO = 'contrato_avaliado', 'Contrato avaliado'
+        CONTRATO_BAIXADO = 'contrato_baixado', 'Contrato baixado'
+        RELATORIO_ENVIADO = 'relatorio_enviado', 'Relatório enviado'
+        RELATORIO_ALTERADO = 'relatorio_alterado', 'Relatório alterado'
+        RELATORIO_AVALIADO = 'relatorio_avaliado', 'Relatório avaliado'
+
+    usuario = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='registros_auditoria', verbose_name="Usuário",
+    )
+    acao = models.CharField(max_length=30, choices=Acao.choices, verbose_name="Ação", db_index=True)
+    recurso = models.CharField(max_length=40, blank=True, default="", verbose_name="Recurso")
+    recurso_id = models.CharField(max_length=40, blank=True, default="", verbose_name="ID do recurso")
+    detalhes = models.JSONField(default=dict, blank=True, verbose_name="Detalhes")
+    ip = models.GenericIPAddressField(null=True, blank=True, verbose_name="IP")
+    request_id = models.CharField(max_length=64, blank=True, default="", verbose_name="ID da requisição")
+    criado_em = models.DateTimeField(auto_now_add=True, verbose_name="Data", db_index=True)
+
+    class Meta:
+        verbose_name = "Registro de auditoria"
+        verbose_name_plural = "Registros de auditoria"
+        ordering = ['-criado_em']
+
+    def __str__(self):
+        return f"{self.criado_em:%d/%m/%Y %H:%M} · {self.get_acao_display()} · usuário {self.usuario_id or '-'}"
+
+    def delete(self, *args, **kwargs):
+        raise ProtectedError("Registros de auditoria não podem ser apagados.", set())

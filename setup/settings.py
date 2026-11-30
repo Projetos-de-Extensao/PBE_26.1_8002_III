@@ -52,6 +52,7 @@ SPECTACULAR_SETTINGS = {
 }
 
 MIDDLEWARE = [
+    'core.observability.RequestLogMiddleware',
     'corsheaders.middleware.CorsMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'whitenoise.middleware.WhiteNoiseMiddleware',
@@ -88,8 +89,16 @@ AUTH_USER_MODEL = 'core.Usuario'
 if os.environ.get('DATABASE_URL'):
     import dj_database_url
     DATABASES = {
-        'default': dj_database_url.config(default=os.environ['DATABASE_URL'])
+        'default': dj_database_url.config(
+            default=os.environ['DATABASE_URL'],
+            # Reaproveita conexões entre requisições (menos latência em picos de acesso).
+            conn_max_age=int(os.environ.get('DB_CONN_MAX_AGE', '60')),
+            conn_health_checks=True,
+        )
     }
+    # Com o pooler do Supabase em modo "transaction" (porta 6543), cursores no servidor não funcionam.
+    if os.environ.get('DB_TRANSACTION_POOLER', 'False') == 'True':
+        DATABASES['default']['DISABLE_SERVER_SIDE_CURSORS'] = True
 else:
     DATABASES = {
         'default': {
@@ -148,6 +157,7 @@ REST_FRAMEWORK = {
     'DEFAULT_PERMISSION_CLASSES': [
         'rest_framework.permissions.IsAuthenticated',
     ],
+    'EXCEPTION_HANDLER': 'core.observability.drf_exception_handler',
     'DEFAULT_THROTTLE_CLASSES': [
         'rest_framework.throttling.AnonRateThrottle',
         'rest_framework.throttling.UserRateThrottle',
@@ -205,6 +215,8 @@ CELERY_ACCEPT_CONTENT = ['json']
 CELERY_TASK_SERIALIZER = 'json'
 CELERY_RESULT_SERIALIZER = 'json'
 CELERY_TIMEZONE = TIME_ZONE
+# Os logs do worker seguem a configuração LOGGING do Django (mesmo formato e máscaras).
+CELERY_WORKER_HIJACK_ROOT_LOGGER = False
 
 # Executa tasks Celery sincronamente (sem broker) por padrão para facilitar testes locais.
 # Em modo síncrono, uma falha da IA ou do SMTP não deve virar erro 500 para o usuário.
@@ -239,3 +251,85 @@ AXES_COOLOFF_TIME = 1  # Desbloqueia após 1 hora
 AXES_LOCKOUT_PARAMETERS = [['username', 'ip_address']]
 AXES_RESET_ON_SUCCESS = True  # Reseta o contador quando o login é bem-sucedido
 AXES_VERBOSE = True
+
+# ── Cache ───────────────────────────────────────────────────────────────────
+# Com REDIS_URL o cache é compartilhado entre todos os processos (gunicorn e Celery):
+# necessário para o limite de requisições, as feature flags e o cache dos indicadores
+# funcionarem de forma consistente em pico de acesso. Sem Redis, usa memória local.
+REDIS_URL = os.environ.get('REDIS_URL', '')
+if REDIS_URL:
+    CACHES = {
+        'default': {
+            'BACKEND': 'django.core.cache.backends.redis.RedisCache',
+            'LOCATION': REDIS_URL,
+            'KEY_PREFIX': 'ibintern',
+            'TIMEOUT': 300,
+        }
+    }
+else:
+    CACHES = {
+        'default': {
+            'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+            'LOCATION': 'ibintern',
+            'TIMEOUT': 300,
+        }
+    }
+
+# Tempo (s) que os indicadores do dashboard ficam em cache. Qualquer alteração em
+# alunos, processos, contratos ou relatórios invalida o cache na hora.
+CACHE_TTL_INDICADORES = int(os.environ.get('CACHE_TTL_INDICADORES', '300'))
+
+# ── LGPD ────────────────────────────────────────────────────────────────────
+# Ao publicar uma nova versão dos Termos de Uso e da Política de Privacidade,
+# altere esta versão: todos os usuários precisarão aceitar novamente.
+LGPD_VERSAO_TERMOS = os.environ.get('LGPD_VERSAO_TERMOS', '2026.1')
+
+# ── Logs ────────────────────────────────────────────────────────────────────
+# LOG_FORMAT=json (padrão em produção) gera uma linha JSON por evento; "text" é mais legível no terminal.
+LOG_LEVEL = os.environ.get('LOG_LEVEL', 'INFO')
+LOG_FORMAT = os.environ.get('LOG_FORMAT', 'text' if DEBUG else 'json')
+LOG_FILE = os.environ.get('LOG_FILE', '')
+
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'filters': {
+        'contexto': {'()': 'core.observability.ContextoFilter'},
+        'mascarar': {'()': 'core.observability.MascararDadosFilter'},
+    },
+    'formatters': {
+        'json': {'()': 'core.observability.JsonFormatter'},
+        'text': {
+            'format': '%(asctime)s %(levelname)-7s [%(request_id)s] [user=%(user_id)s] %(name)s: %(message)s',
+        },
+    },
+    'handlers': {
+        'console': {
+            'class': 'logging.StreamHandler',
+            'formatter': LOG_FORMAT,
+            'filters': ['contexto', 'mascarar'],
+        },
+    },
+    'root': {'handlers': ['console'], 'level': LOG_LEVEL},
+    'loggers': {
+        # O log de acesso é feito pelo RequestLogMiddleware (com request_id e usuário).
+        'django.server': {'level': 'WARNING'},
+        'django.request': {'level': 'ERROR'},
+        'django.db.backends': {'level': 'WARNING'},
+        'ibintern': {'level': LOG_LEVEL},
+        'core': {'level': LOG_LEVEL},
+        'celery': {'level': 'INFO'},
+        'axes': {'level': 'WARNING'},
+    },
+}
+if LOG_FILE:
+    LOGGING['handlers']['arquivo'] = {
+        'class': 'logging.handlers.RotatingFileHandler',
+        'filename': LOG_FILE,
+        'maxBytes': 10 * 1024 * 1024,
+        'backupCount': 5,
+        'encoding': 'utf-8',
+        'formatter': 'json',
+        'filters': ['contexto', 'mascarar'],
+    }
+    LOGGING['root']['handlers'].append('arquivo')

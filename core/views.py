@@ -14,6 +14,8 @@ from .serializers import *
 from .models import Aluno, Processo, Secretaria, Coordenador, Contrato, Relatorio, HistoricoAvaliacaoContrato, Horarios, FeatureFlag
 from .permissions import IsSecretaria, IsAluno, IsCoordenador, perfil_aluno, perfil_coordenador, perfil_secretaria
 from .services.email_service import EmailNotificationService
+from . import auditoria
+from .models import RegistroAuditoria
 from core.enums import Veredito, StatusContrato, StatusRelatorio, StatusProcesso
 from rest_framework.exceptions import PermissionDenied
 
@@ -155,6 +157,7 @@ class AlunoAPIView(APIView):
         if is_coordenador_restrito(request.user) and curso and curso.areaId.coordenador_id != perfil_coordenador(request.user).pk:
             raise PermissionDenied("Você só pode cadastrar alunos em cursos da sua área.")
         serializer.save()
+        auditoria.registrar(request, RegistroAuditoria.Acao.ALUNO_CRIADO, serializer.instance)
         return Response({"detail": "Aluno criado com sucesso!"}, status=status.HTTP_201_CREATED)
 
     @extend_schema(
@@ -182,6 +185,7 @@ class AlunoAPIView(APIView):
             if is_coordenador_restrito(request.user) and novo_curso and novo_curso.areaId.coordenador_id != perfil_coordenador(request.user).pk:
                 raise PermissionDenied("Você só pode mover alunos para cursos da sua área.")
             serializer.save()
+            auditoria.registrar(request, RegistroAuditoria.Acao.ALUNO_ALTERADO, old_data, campos=sorted(k for k in parsed_data.keys() if k != 'senha'))
             return Response({"detail": "updated"}, status=status.HTTP_200_OK)
         else:
             return Response({"detail": "Matrícula não informada"}, status=status.HTTP_400_BAD_REQUEST)
@@ -280,6 +284,7 @@ class ProcessoAPIView(APIView):
 
         try:
             serializer.save(criado_por=criado_por_string, coordenacao=coordenacao, secretaria=secretaria)
+            auditoria.registrar(request, RegistroAuditoria.Acao.PROCESSO_CRIADO, serializer.instance)
             return Response({"detail": "Processo criado com sucesso"}, status=status.HTTP_201_CREATED)
         except IntegrityError:
             return Response({"detail": "Esse processo já existe"}, status=status.HTTP_409_CONFLICT)
@@ -302,6 +307,7 @@ class ProcessoAPIView(APIView):
             serializer = ProcessoSerializer(old_data, data=parsed_data, partial=True)
             serializer.is_valid(raise_exception=True)
             serializer.save()
+            auditoria.registrar(request, RegistroAuditoria.Acao.PROCESSO_ALTERADO, old_data, campos=sorted(parsed_data.keys()))
             return Response({"detail": "updated"}, status=status.HTTP_200_OK)
         else:
             return Response({"detail": "Id não informado"}, status=status.HTTP_400_BAD_REQUEST)
@@ -352,6 +358,7 @@ class UploadContrato(APIView):
         serializer.is_valid(raise_exception=True)
         
         contrato = serializer.save(processoId=processo)
+        auditoria.registrar(request, RegistroAuditoria.Acao.CONTRATO_ENVIADO, contrato)
         
         aluno = contrato.processoId.aluno
         from django.conf import settings
@@ -404,6 +411,7 @@ class AvaliarContratoAPIView(APIView):
         serializer.is_valid(raise_exception=True)
         # O avaliador é sempre o usuário autenticado (não pode ser forjado no corpo da requisição).
         avaliacao = serializer.save(avaliador=perfil_secretaria(request.user))
+        auditoria.registrar(request, RegistroAuditoria.Acao.CONTRATO_AVALIADO, avaliacao.contrato_id, veredito=avaliacao.veredito)
         contrato = avaliacao.contrato_id
 
         if avaliacao.veredito == Veredito.APROVADO:
@@ -464,6 +472,7 @@ class UploadRelatorio(APIView):
         serializer = RelatorioSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         relatorio = serializer.save(processo_id=processo)
+        auditoria.registrar(request, RegistroAuditoria.Acao.RELATORIO_ENVIADO, relatorio)
         
         # DIV-05: Verificar se o relatório está fora do prazo (>30 dias após aprovação do contrato)
         from django.utils import timezone
@@ -508,6 +517,7 @@ class AvaliarRelatorioAPIView(APIView):
 
         # O avaliador é sempre o usuário autenticado (não pode ser forjado no corpo da requisição).
         avaliacao = serializer.save(avaliador=perfil_coordenador(request.user))
+        auditoria.registrar(request, RegistroAuditoria.Acao.RELATORIO_AVALIADO, relatorio, veredito=avaliacao.veredito)
 
         processo = relatorio.processo_id
         if avaliacao.veredito == Veredito.APROVADO:
@@ -576,6 +586,7 @@ class ReprovarContratoAPIView(APIView):
             avaliador=secretaria,
             contrato_id=contrato
         )
+        auditoria.registrar(request, RegistroAuditoria.Acao.CONTRATO_AVALIADO, contrato, veredito=Veredito.REPROVADO)
 
         EmailNotificationService.notificar_avaliacao(
             email_destino=processo.aluno.email,
@@ -635,6 +646,7 @@ class DownloadContratoAPIView(APIView):
         except (FileNotFoundError, ValueError):
             raise Http404("Arquivo físico não encontrado no servidor.")
             
+        auditoria.registrar(request, RegistroAuditoria.Acao.CONTRATO_BAIXADO, contrato)
         return FileResponse(arquivo_open, as_attachment=True, filename=os.path.basename(contrato.arquivo.name))
 
 class AtualizarContratoAPIView(APIView):
@@ -657,6 +669,7 @@ class AtualizarContratoAPIView(APIView):
         serializer = AtualizarContratoSerializer(contrato, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         serializer.save()
+        auditoria.registrar(request, RegistroAuditoria.Acao.CONTRATO_ALTERADO, contrato, campos=sorted(request.data.keys()))
 
         from core.tasks import validarContrato
         validarContrato.delay(contrato.id, processo.aluno.id)
@@ -683,6 +696,7 @@ class AtualizarRelatorioAPIView(APIView):
         serializer = AtualizarRelatorioSerializer(relatorio, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         serializer.save()
+        auditoria.registrar(request, RegistroAuditoria.Acao.RELATORIO_ALTERADO, relatorio, campos=sorted(request.data.keys()))
 
         if FeatureFlag.objects.is_active("report_evaluation_ai"):
             from core.tasks import avaliarRelatorioComIa

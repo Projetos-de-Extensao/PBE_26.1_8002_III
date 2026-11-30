@@ -27,6 +27,10 @@ class PrimeiroAcessoRequestSerializer(serializers.Serializer):
     old_password = serializers.CharField(write_only=True, help_text="Senha temporária atual")
     new_password = serializers.CharField(write_only=True, help_text="Nova senha a ser cadastrada")
 
+class AceiteTermosRequestSerializer(serializers.Serializer):
+    aceito = serializers.BooleanField(help_text="true para aceitar os termos vigentes")
+
+
 class LogoutRequestSerializer(serializers.Serializer):
     refresh = serializers.CharField(help_text="Refresh token a ser invalidado")
 
@@ -44,3 +48,6 @@ class UserMeSerializer(serializers.Serializer):
     email = serializers.EmailField(help_text="E-mail do usuário")
     matricula = serializers.CharField(help_text="Matrícula do usuário")
     role = serializers.CharField(help_text="Papel do usuário (ALUNO, SECRETARIA, COORDENADOR)")
+    aceite_lgpd = serializers.BooleanField(help_text="Se o usuário aceitou a versão vigente dos termos")
+    aceite_lgpd_em = serializers.DateTimeField(allow_null=True, help_text="Data do último aceite")
+    versao_termos = serializers.CharField(help_text="Versão vigente dos termos de uso e privacidade")

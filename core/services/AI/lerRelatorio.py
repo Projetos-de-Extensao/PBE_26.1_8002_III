@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 from google.genai import types
 from .client import client
+from core.observability import mascarar
 
 # Carrega os prompts dos .md uma única vez quando o módulo é importado
 _PROMPT_EXTRATOR_PATH = Path(__file__).parent / "prompts" / "leitorRelatorio.md"
@@ -18,7 +19,8 @@ def lerRelatorio(texto_relatorio: str) -> dict:
     """
     resposta = client.models.generate_content(
         model="gemini-2.5-flash",
-        contents=texto_relatorio,
+        # Minimização (LGPD): CPF e e-mails não são necessários e não saem do sistema.
+        contents=mascarar(texto_relatorio),
         config=types.GenerateContentConfig(
             system_instruction=_SYSTEM_PROMPT_EXTRATOR,
             temperature=0.0,

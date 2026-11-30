@@ -41,6 +41,8 @@ def _registrar_avaliacao_automatica(contrato, veredito, observacoes, justificati
     dados = {'observacoes': observacoes, 'veredito': veredito, 'justificativa': justificativa}
     if automaticas.exists():
         automaticas.update(**dados)
+        from .cache import invalidar_indicadores
+        invalidar_indicadores()
     else:
         HistoricoAvaliacaoContrato.objects.create(
             contrato_id=contrato, avaliador=contrato.processoId.secretaria, **dados

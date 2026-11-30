@@ -1,10 +1,16 @@
+from datetime import date
+
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .permissions import IsCoordenador, IsSecretaria
+from django.conf import settings
+from django.core.cache import cache
+
+from .cache import versao_indicadores
+from .permissions import IsCoordenador, IsSecretaria, perfil_coordenador
 from .services.indicadores import calcular_indicadores
 
 
@@ -46,4 +52,15 @@ class DashboardIndicadoresAPIView(APIView):
         if not 1 <= meses <= 24:
             raise ValidationError({'meses': 'Informe um número inteiro entre 1 e 24.'})
 
-        return Response(calcular_indicadores(request.user, meses=meses))
+        # Coordenador vê só a própria área; o cache é separado por escopo.
+        if hasattr(request.user, 'coordenador') and not hasattr(request.user, 'secretaria'):
+            escopo = f"area-{perfil_coordenador(request.user).pk}"
+        else:
+            escopo = "geral"
+        chave = f"indicadores:v{versao_indicadores()}:{escopo}:{meses}:{date.today().isoformat()}"
+
+        dados = cache.get(chave)
+        if dados is None:
+            dados = calcular_indicadores(request.user, meses=meses)
+            cache.set(chave, dados, timeout=settings.CACHE_TTL_INDICADORES)
+        return Response(dados)
