@@ -207,3 +207,44 @@ class TestIndicadores:
         assert dados['alunos']['percentual_estagiando'] == 0.0
         assert dados['contratos']['duracao_media_dias'] is None
         assert dados['processos']['top_empresas'] == []
+
+
+@pytest.mark.django_db
+class TestFiltros:
+    def test_filtro_por_curso(self, cenario, secretaria):
+        direito = Curso.objects.get(nome="Direito")
+        dados = calcular_indicadores(secretaria, hoje=date(2026, 11, 30), curso_id=direito.id)
+        assert dados['alunos']['total'] == 1
+        assert dados['alunos']['estagiando'] == 1
+        assert dados['processos']['total'] == 1
+        assert dados['filtros']['curso'] == direito.id
+
+    def test_filtro_por_unidade(self, cenario, coordenador):
+        dados = calcular_indicadores(coordenador, hoje=date(2026, 11, 30), unidade='barra')
+        # Na área de Exatas, só o aluno do 5º período é da Barra.
+        assert dados['alunos']['total'] == 1
+        assert dados['alunos']['estagiando'] == 1
+        assert dados['processos']['total'] == 2
+
+    def test_cursos_disponiveis_respeitam_o_escopo(self, cenario, coordenador, secretaria):
+        da_area = calcular_indicadores(coordenador)['filtros']['cursos_disponiveis']
+        todos = calcular_indicadores(secretaria)['filtros']['cursos_disponiveis']
+        assert [c['nome'] for c in da_area] == ['ADS']
+        assert [c['nome'] for c in todos] == ['ADS', 'Direito']
+
+    def test_coordenador_nao_filtra_curso_de_outra_area(self, cenario, coordenador):
+        direito = Curso.objects.get(nome="Direito")
+        resp = _cliente(coordenador).get(URL, {'curso': direito.id})
+        assert resp.status_code == 400
+
+    def test_filtros_invalidos_retornam_400(self, secretaria):
+        client = _cliente(secretaria)
+        assert client.get(URL, {'curso': 'abc'}).status_code == 400
+        assert client.get(URL, {'unidade': 'centro'}).status_code == 400
+
+    def test_filtro_pela_api_e_cache_separado(self, cenario, secretaria):
+        client = _cliente(secretaria)
+        geral = client.get(URL).data['alunos']['total']
+        barra = client.get(URL, {'unidade': 'barra'}).data['alunos']['total']
+        assert geral == 6
+        assert barra == 1  # só o aluno do 5º período é da Barra

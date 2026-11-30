@@ -235,6 +235,10 @@ export const alunoGrade = {
 // ── Dashboard ────────────────────────────────────────────────────────
 // GET   /dashboard/indicadores/?meses=  → indicadores agregados (secretaria/coordenador)
 export const dashboard = {
-  indicadores: (meses = 12) =>
-    apiFetch<DashboardIndicadores>(`/dashboard/indicadores/?meses=${meses}`),
+  indicadores: (filtros: { meses?: number; curso?: number; unidade?: string } = {}) => {
+    const params = new URLSearchParams({ meses: String(filtros.meses ?? 12) });
+    if (filtros.curso) params.set("curso", String(filtros.curso));
+    if (filtros.unidade) params.set("unidade", filtros.unidade);
+    return apiFetch<DashboardIndicadores>(`/dashboard/indicadores/?${params.toString()}`);
+  },
 };

@@ -23,6 +23,7 @@ from core.enums import (
 from core.permissions import perfil_coordenador
 from core.models import (
     Aluno,
+    Curso,
     Contrato,
     HistoricoAvaliacaoContrato,
     HistoricoAvaliacaoRelatorio,
@@ -79,7 +80,25 @@ def _meses_recentes(hoje: date, quantidade: int) -> list[date]:
     return list(reversed(meses))
 
 
-def calcular_indicadores(user, hoje: date | None = None, meses: int = 12) -> dict:
+def cursos_visiveis(user):
+    """Cursos que o usuário pode filtrar: todos (Secretaria) ou os da sua área (Coordenação)."""
+    cursos = Curso.objects.all()
+    if hasattr(user, 'coordenador') and not hasattr(user, 'secretaria'):
+        cursos = cursos.filter(areaId__coordenador=perfil_coordenador(user))
+    return cursos.order_by('nome')
+
+
+def calcular_indicadores(
+    user,
+    hoje: date | None = None,
+    meses: int = 12,
+    curso_id: int | None = None,
+    unidade: str | None = None,
+) -> dict:
+    """
+    Calcula os indicadores no escopo do usuário, opcionalmente filtrados por curso
+    e unidade. Os filtros valem para todos os números (alunos, processos e documentos).
+    """
     hoje = hoje or date.today()
 
     alunos = Aluno.objects.all()
@@ -90,6 +109,13 @@ def calcular_indicadores(user, hoje: date | None = None, meses: int = 12) -> dic
         escopo = 'area'
         alunos = alunos.filter(curso__areaId__coordenador=perfil_coordenador(user))
         processos = processos.filter(aluno__curso__areaId__coordenador=perfil_coordenador(user))
+
+    if curso_id:
+        alunos = alunos.filter(curso_id=curso_id)
+        processos = processos.filter(aluno__curso_id=curso_id)
+    if unidade:
+        alunos = alunos.filter(unidade=unidade)
+        processos = processos.filter(aluno__unidade=unidade)
 
     contratos = Contrato.objects.filter(processoId__in=processos)
     relatorios = Relatorio.objects.filter(processo_id__in=processos)
@@ -193,6 +219,17 @@ def calcular_indicadores(user, hoje: date | None = None, meses: int = 12) -> dic
     return {
         'escopo': escopo,
         'gerado_em': hoje.isoformat(),
+        'filtros': {
+            'meses': meses,
+            'curso': curso_id,
+            'unidade': unidade,
+            'cursos_disponiveis': [
+                {'id': c.id, 'nome': c.nome} for c in cursos_visiveis(user)
+            ],
+            'unidades_disponiveis': [
+                {'id': valor, 'nome': label} for valor, label in Unidade.choices
+            ],
+        },
         'alunos': {
             'total': alunos.count(),
             'ativos': alunos_ativos.count(),

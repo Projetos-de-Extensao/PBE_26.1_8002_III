@@ -31,9 +31,9 @@ def conectar_sinais():
     from django.db.models.signals import post_delete, post_save
 
     from .models import (
-        Aluno, Contrato, HistoricoAvaliacaoContrato, HistoricoAvaliacaoRelatorio, Processo, Relatorio,
+        Aluno, Contrato, Curso, HistoricoAvaliacaoContrato, HistoricoAvaliacaoRelatorio, Processo, Relatorio,
     )
 
-    for model in (Aluno, Processo, Contrato, Relatorio, HistoricoAvaliacaoContrato, HistoricoAvaliacaoRelatorio):
+    for model in (Aluno, Curso, Processo, Contrato, Relatorio, HistoricoAvaliacaoContrato, HistoricoAvaliacaoRelatorio):
         post_save.connect(invalidar_indicadores, sender=model, dispatch_uid=f"cache-indicadores-save-{model.__name__}")
         post_delete.connect(invalidar_indicadores, sender=model, dispatch_uid=f"cache-indicadores-del-{model.__name__}")

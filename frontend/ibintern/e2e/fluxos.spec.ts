@@ -64,6 +64,35 @@ test.describe("Secretaria", () => {
     await expect(page.getByText("Alunos estagiando").first()).toBeVisible();
   });
 
+  test("indicadores: abas e filtros ficam no endereço e sobrevivem ao F5", async ({ page }) => {
+    await entrar(page, "sec01");
+    await abrir(page, "/dashboards");
+    await expect(page.getByRole("tab", { name: "Resumo" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+
+    await page.getByRole("tab", { name: "Processos" }).click();
+    await expect(page).toHaveURL(/aba=processos/);
+    await expect(page.getByText("Empresas com mais estagiários")).toBeVisible();
+
+    await page.getByLabel("Unidade").click();
+    await page.getByRole("option", { name: "Barra" }).click();
+    await expect(page).toHaveURL(/unidade=barra/);
+    await expect(page.getByText("Mostrando apenas:")).toBeVisible();
+
+    await page.reload();
+    await page.waitForLoadState("networkidle");
+    await expect(page.getByRole("tab", { name: "Processos" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await expect(page.getByText("Mostrando apenas:")).toBeVisible();
+
+    await page.getByRole("button", { name: "Limpar filtros" }).click();
+    await expect(page).not.toHaveURL(/unidade=/);
+  });
+
   test("lista de alunos com filtro por situação", async ({ page }) => {
     await entrar(page, "sec01");
     await page.getByRole("link", { name: "Alunos" }).click();

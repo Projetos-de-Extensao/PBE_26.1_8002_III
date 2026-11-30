@@ -280,6 +280,13 @@ export interface ResumoAvaliacoes {
 export interface DashboardIndicadores {
   escopo: "geral" | "area";
   gerado_em: string;
+  filtros: {
+    meses: number;
+    curso: number | null;
+    unidade: string | null;
+    cursos_disponiveis: { id: number; nome: string }[];
+    unidades_disponiveis: { id: string; nome: string }[];
+  };
   alunos: {
     total: number;
     ativos: number;
