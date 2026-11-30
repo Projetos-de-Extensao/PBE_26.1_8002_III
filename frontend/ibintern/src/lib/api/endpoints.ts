@@ -1,4 +1,4 @@
-import { apiFetch, apiUpload, apiDownloadUrl } from "./client";
+import { apiFetch, apiFetchAll, apiUpload, apiDownloadUrl } from "./client";
 import type {
   Aluno,
   Contrato,
@@ -60,6 +60,9 @@ export const alunos = {
     return apiFetch<PaginatedResponse<Aluno>>(`/aluno/${qs ? `?${qs}` : ""}`);
   },
 
+  /** Todos os alunos visíveis para o usuário (percorre todas as páginas). */
+  listarTodos: () => apiFetchAll<Aluno>("/aluno/"),
+
   criar: (data: {
     nome: string;
     email: string;
@@ -100,14 +103,17 @@ export const processos = {
     return apiFetch<PaginatedResponse<Processo>>(`/processo/${qs ? `?${qs}` : ""}`);
   },
 
+  /** Todos os processos visíveis para o usuário (percorre todas as páginas). */
+  listarTodos: () => apiFetchAll<Processo>("/processo/"),
+
   detalhe: (id: number) => apiFetch<ProcessoDetail>(`/processo/${id}/`),
 
   criar: (data: {
     nome_empresa: string;
     matricula_aluno?: string;
-    matricula_secretaria: string;
-    matricula_coordenacao: string;
-  }) => apiFetch<{ criado: string }>("/processo/", { method: "POST", body: data }),
+    /** Opcional: sem ela, a API usa a secretaria logada ou a secretaria padrão. */
+    matricula_secretaria?: string;
+  }) => apiFetch<{ detail: string }>("/processo/", { method: "POST", body: data }),
 
   atualizar: (processoId: number, data: Partial<Processo>) =>
     apiFetch<{ message: string }>(`/processo/?processo_id=${processoId}`, {
@@ -139,8 +145,7 @@ export const contratos = {
     avaliador: number;
     contrato_id: number;
     justificativa?: string;
-  }) =>
-    apiFetch<{ message: string }>("/contrato/avaliar/", { method: "POST", body: data }),
+  }) => apiFetch<{ message: string }>("/contrato/avaliar/", { method: "POST", body: data }),
 
   download: (contratoId: number) => apiDownloadUrl(`/contrato/${contratoId}/download/`),
 
@@ -175,8 +180,7 @@ export const relatorios = {
     avaliador: number;
     relatorio_id: number;
     justificativa?: string;
-  }) =>
-    apiFetch<{ message: string }>("/relatorio/avaliar/", { method: "POST", body: data }),
+  }) => apiFetch<{ message: string }>("/relatorio/avaliar/", { method: "POST", body: data }),
 
   atualizar: (processoId: number, data: { titulo?: string; corpo?: string }) =>
     apiFetch<Record<string, unknown>>(`/processo/${processoId}/relatorio/atualizar/`, {

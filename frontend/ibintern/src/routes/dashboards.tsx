@@ -1,4 +1,4 @@
-import { createFileRoute, redirect } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
@@ -42,12 +42,6 @@ import { dashboard } from "@/lib/api/endpoints";
 import type { ContagemStatus, DashboardIndicadores } from "@/lib/api/types";
 
 export const Route = createFileRoute("/dashboards")({
-  beforeLoad: () => {
-    const user = useAppStore.getState().user;
-    if (!user || user.role === "aluno") {
-      throw redirect({ to: "/" });
-    }
-  },
   head: () => ({
     meta: [
       { title: "Dashboards — Ibmec Estágios" },
@@ -62,7 +56,20 @@ export const Route = createFileRoute("/dashboards")({
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
-const MESES_ABREV = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
+const MESES_ABREV = [
+  "jan",
+  "fev",
+  "mar",
+  "abr",
+  "mai",
+  "jun",
+  "jul",
+  "ago",
+  "set",
+  "out",
+  "nov",
+  "dez",
+];
 
 function formatMes(chave: string): string {
   const [ano, mes] = chave.split("-").map(Number);
@@ -110,7 +117,7 @@ function DashboardsPage() {
       : "Indicadores de todos os alunos e processos de estágio.";
 
   return (
-    <AppShell>
+    <AppShell roles={["secretaria", "coordenador"]}>
       <div className="px-4 sm:px-6 lg:px-10 py-8 max-w-6xl mx-auto">
         <PageHeader
           title="Dashboards"
@@ -232,7 +239,12 @@ function DashboardConteudo({ data }: { data: DashboardIndicadores }) {
                 cursor={{ fillOpacity: 0.4 }}
                 content={<ChartTooltipContent labelFormatter={(v) => formatMes(String(v))} />}
               />
-              <Bar dataKey="total" fill="var(--color-total)" radius={[4, 4, 0, 0]} maxBarSize={28} />
+              <Bar
+                dataKey="total"
+                fill="var(--color-total)"
+                radius={[4, 4, 0, 0]}
+                maxBarSize={28}
+              />
             </BarChart>
           </ChartContainer>
         </ChartCard>
@@ -243,7 +255,10 @@ function DashboardConteudo({ data }: { data: DashboardIndicadores }) {
         >
           {alunos.estagiando > 0 ? (
             <ChartContainer config={barraConfig} className="aspect-auto h-[240px] w-full">
-              <BarChart data={alunos.por_periodo} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}>
+              <BarChart
+                data={alunos.por_periodo}
+                margin={{ top: 8, right: 8, left: -16, bottom: 0 }}
+              >
                 <CartesianGrid vertical={false} strokeDasharray="3 3" />
                 <XAxis
                   dataKey="periodo"
@@ -256,7 +271,12 @@ function DashboardConteudo({ data }: { data: DashboardIndicadores }) {
                   cursor={{ fillOpacity: 0.4 }}
                   content={<ChartTooltipContent labelFormatter={(p) => `${p}º período`} />}
                 />
-                <Bar dataKey="estagiando" fill="var(--color-estagiando)" radius={[4, 4, 0, 0]} maxBarSize={28} />
+                <Bar
+                  dataKey="estagiando"
+                  fill="var(--color-estagiando)"
+                  radius={[4, 4, 0, 0]}
+                  maxBarSize={28}
+                />
               </BarChart>
             </ChartContainer>
           ) : (
@@ -267,7 +287,11 @@ function DashboardConteudo({ data }: { data: DashboardIndicadores }) {
 
       {/* ── Status ─────────────────────────────────────────────────────── */}
       <div className="grid gap-4 lg:grid-cols-3">
-        <StatusCard titulo="Processos por status" itens={processos.por_status} total={processos.total} />
+        <StatusCard
+          titulo="Processos por status"
+          itens={processos.por_status}
+          total={processos.total}
+        />
         <StatusCard
           titulo="Contratos por status"
           itens={contratos.por_status}
@@ -285,7 +309,10 @@ function DashboardConteudo({ data }: { data: DashboardIndicadores }) {
       {/* ── Tabelas ────────────────────────────────────────────────────── */}
       <div className="grid gap-4 lg:grid-cols-3">
         <Card className="p-6 lg:col-span-2">
-          <CardTitulo titulo="Alunos por curso" subtitulo={`alunos ativos a partir do ${alunos.periodo_minimo}º período`} />
+          <CardTitulo
+            titulo="Alunos por curso"
+            subtitulo={`alunos ativos a partir do ${alunos.periodo_minimo}º período`}
+          />
           {alunos.por_curso.length > 0 ? (
             <div className="mt-4 overflow-x-auto">
               <Table>
@@ -321,7 +348,10 @@ function DashboardConteudo({ data }: { data: DashboardIndicadores }) {
                 <p className="text-sm text-muted-foreground">Unidade {u.label}</p>
                 <p className="mt-1 text-lg font-semibold tabular-nums">
                   {u.estagiando}
-                  <span className="text-sm font-normal text-muted-foreground"> de {u.alunos} estagiando</span>
+                  <span className="text-sm font-normal text-muted-foreground">
+                    {" "}
+                    de {u.alunos} estagiando
+                  </span>
                 </p>
               </div>
             ))}
@@ -345,14 +375,18 @@ function DashboardConteudo({ data }: { data: DashboardIndicadores }) {
               ))}
             </ol>
           ) : (
-            <SemDados texto="Nenhum estágio em andamento." icone={<Building2 className="h-5 w-5" />} />
+            <SemDados
+              texto="Nenhum estágio em andamento."
+              icone={<Building2 className="h-5 w-5" />}
+            />
           )}
         </Card>
       </div>
 
       <p className="text-xs text-muted-foreground">
-        Indicadores calculados pela API em {new Date(`${data.gerado_em}T00:00:00`).toLocaleDateString("pt-BR")},
-        com os dados cadastrados no sistema.
+        Indicadores calculados pela API em{" "}
+        {new Date(`${data.gerado_em}T00:00:00`).toLocaleDateString("pt-BR")}, com os dados
+        cadastrados no sistema.
       </p>
     </div>
   );
@@ -388,7 +422,9 @@ function KpiCard({
         <span className="flex h-7 w-7 items-center justify-center rounded-md bg-muted">{icon}</span>
         <p className="text-sm font-medium text-foreground leading-tight">{label}</p>
       </div>
-      <p className="mt-4 font-display text-3xl font-semibold tracking-tight tabular-nums">{valor}</p>
+      <p className="mt-4 font-display text-3xl font-semibold tracking-tight tabular-nums">
+        {valor}
+      </p>
       {progresso !== undefined && (
         <div className="mt-3">
           <BarraPercentual valor={progresso} semRotulo />
@@ -399,7 +435,15 @@ function KpiCard({
   );
 }
 
-function ChartCard({ titulo, subtitulo, children }: { titulo: string; subtitulo?: string; children: ReactNode }) {
+function ChartCard({
+  titulo,
+  subtitulo,
+  children,
+}: {
+  titulo: string;
+  subtitulo?: string;
+  children: ReactNode;
+}) {
   return (
     <Card className="p-6">
       <CardTitulo titulo={titulo} subtitulo={subtitulo} />
@@ -464,8 +508,9 @@ function ResumoAvaliacao({
     <div className="flex items-start gap-2 text-xs text-muted-foreground">
       <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
       <p>
-        {rotulo}: <span className="font-medium text-foreground">{formatPercent(taxa_aprovacao)}</span> aprovadas
-        ({aprovados} aprovadas, {reprovados} reprovadas).
+        {rotulo}:{" "}
+        <span className="font-medium text-foreground">{formatPercent(taxa_aprovacao)}</span>{" "}
+        aprovadas ({aprovados} aprovadas, {reprovados} reprovadas).
       </p>
     </div>
   );
@@ -482,9 +527,14 @@ function BarraPercentual({ valor, semRotulo = false }: { valor: number; semRotul
         aria-valuemin={0}
         aria-valuemax={100}
       >
-        <div className="h-full rounded-full bg-primary transition-all duration-700" style={{ width: `${largura}%` }} />
+        <div
+          className="h-full rounded-full bg-primary transition-all duration-700"
+          style={{ width: `${largura}%` }}
+        />
       </div>
-      {!semRotulo && <span className="w-12 text-right text-xs tabular-nums">{formatPercent(valor)}</span>}
+      {!semRotulo && (
+        <span className="w-12 text-right text-xs tabular-nums">{formatPercent(valor)}</span>
+      )}
     </div>
   );
 }

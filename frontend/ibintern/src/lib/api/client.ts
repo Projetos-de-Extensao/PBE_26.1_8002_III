@@ -55,183 +55,142 @@ interface RequestOptions extends Omit<RequestInit, "body"> {
   body?: unknown;
 }
 
-async function tryRefreshToken(): Promise<boolean> {
+// Um único refresh em andamento por vez: a API gira e invalida o refresh token
+// (ROTATE + BLACKLIST), então requisições simultâneas não podem renovar em paralelo.
+let refreshEmAndamento: Promise<boolean> | null = null;
+
+function tryRefreshToken(): Promise<boolean> {
+  if (refreshEmAndamento) return refreshEmAndamento;
+
   const refresh = getRefreshToken();
-  if (!refresh) return false;
+  if (!refresh) return Promise.resolve(false);
 
-  try {
-    const response = await fetch(`${BASE_URL}/auth/token/refresh/`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ refresh }),
-    });
+  refreshEmAndamento = (async () => {
+    try {
+      const response = await fetch(`${BASE_URL}/auth/token/refresh/`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refresh }),
+      });
+      if (!response.ok) return false;
+      const data = await response.json();
+      setTokens(data.access, data.refresh ?? refresh);
+      return true;
+    } catch {
+      return false;
+    } finally {
+      refreshEmAndamento = null;
+    }
+  })();
+  return refreshEmAndamento;
+}
 
-    if (!response.ok) return false;
-
-    const data = await response.json();
-    setTokens(data.access, data.refresh ?? refresh);
-    return true;
-  } catch {
-    return false;
+/**
+ * Monta uma mensagem legível a partir dos formatos de erro do DRF:
+ * {detail}, {campo: ["msg"]}, {non_field_errors: [...]}, {campo: "msg"}.
+ */
+function mensagemDeErro(body: Record<string, unknown>, status: number): string {
+  const texto = (v: unknown): string | undefined => {
+    if (typeof v === "string") return v;
+    if (Array.isArray(v) && v.length > 0) return texto(v[0]);
+    return undefined;
+  };
+  const direta =
+    texto(body.detail) ?? texto(body.error) ?? texto(body.message) ?? texto(body.non_field_errors);
+  if (direta) return direta;
+  for (const [campo, valor] of Object.entries(body)) {
+    const msg = texto(valor);
+    if (msg && campo !== "code") return msg;
   }
+  return `Erro ${status}`;
+}
+
+/** Faz a requisição com o token atual e, se receber 401, tenta renovar o token uma vez. */
+async function requisitar(path: string, init: RequestInit): Promise<Response> {
+  const comToken = (): RequestInit => {
+    const token = getAccessToken();
+    const headers = new Headers(init.headers);
+    if (token) headers.set("Authorization", `Bearer ${token}`);
+    return { ...init, headers };
+  };
+
+  const tinhaToken = !!getAccessToken();
+  let response = await fetch(`${BASE_URL}${path}`, comToken());
+
+  if (response.status === 401 && tinhaToken) {
+    if (await tryRefreshToken()) {
+      response = await fetch(`${BASE_URL}${path}`, comToken());
+    }
+    if (response.status === 401) {
+      // Sessão expirada de verdade: limpa e volta para o login.
+      clearTokens();
+      if (typeof window !== "undefined") window.location.href = "/";
+      throw new ApiRequestError({ status: 401, message: "Sessão expirada. Faça login novamente." });
+    }
+  }
+  return response;
+}
+
+async function tratarResposta<T>(response: Response): Promise<T> {
+  if (!response.ok) {
+    let body: Record<string, unknown> = {};
+    try {
+      body = await response.json();
+    } catch {
+      /* corpo não-JSON */
+    }
+    throw new ApiRequestError({
+      status: response.status,
+      message: mensagemDeErro(body, response.status),
+      // `code` identifica fluxos especiais (ex.: "primeiro_acesso", "account_locked").
+      detail: typeof body.code === "string" ? body.code : JSON.stringify(body),
+    });
+  }
+  if (response.status === 204) return undefined as T;
+  return response.json() as Promise<T>;
 }
 
 export async function apiFetch<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const token = getAccessToken();
-  const { body, headers: customHeaders, ...rest } = options;
-
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    ...((customHeaders as Record<string, string>) ?? {}),
-  };
-
-  if (token) {
-    headers["Authorization"] = `Bearer ${token}`;
-  }
-
-  let response = await fetch(`${BASE_URL}${path}`, {
+  const { body, headers, ...rest } = options;
+  const response = await requisitar(path, {
     ...rest,
-    headers,
+    headers: { "Content-Type": "application/json", ...((headers as Record<string, string>) ?? {}) },
     body: body != null ? JSON.stringify(body) : undefined,
   });
+  return tratarResposta<T>(response);
+}
 
-  // Try token refresh on 401
-  if (response.status === 401 && token) {
-    const refreshed = await tryRefreshToken();
-    if (refreshed) {
-      headers["Authorization"] = `Bearer ${getAccessToken()}`;
-      response = await fetch(`${BASE_URL}${path}`, {
-        ...rest,
-        headers,
-        body: body != null ? JSON.stringify(body) : undefined,
-      });
-    }
+/** Percorre todas as páginas de um endpoint paginado do DRF e devolve a lista completa. */
+export async function apiFetchAll<T>(path: string, maxPaginas = 50): Promise<T[]> {
+  const resultados: T[] = [];
+  const separador = path.includes("?") ? "&" : "?";
+  for (let pagina = 1; pagina <= maxPaginas; pagina++) {
+    const data = await apiFetch<{ results?: T[]; next?: string | null }>(
+      `${path}${separador}page=${pagina}`,
+    );
+    resultados.push(...(data.results ?? []));
+    if (!data.next) break;
   }
-
-  if (response.status === 401) {
-    clearTokens();
-    if (typeof window !== "undefined") {
-      window.location.href = "/";
-    }
-    throw new ApiRequestError({ status: 401, message: "Sessão expirada. Faça login novamente." });
-  }
-
-  if (response.status === 403) {
-    const errorBody = await response.json().catch(() => ({}));
-    // Handle primeiro_acesso flow
-    if (errorBody.error === "primeiro_acesso") {
-      throw new ApiRequestError({
-        status: 403,
-        message: errorBody.message ?? "Você precisa redefinir sua senha.",
-        detail: "primeiro_acesso",
-      });
-    }
-    throw new ApiRequestError({
-      status: 403,
-      message: errorBody.error ?? errorBody.detail ?? "Acesso negado.",
-    });
-  }
-
-  if (!response.ok) {
-    let errorBody: Record<string, unknown> = {};
-    try {
-      errorBody = await response.json();
-    } catch {
-      /* non-JSON error body */
-    }
-    // DRF returns errors in many shapes — normalize
-    const message =
-      (errorBody.error as string) ??
-      (errorBody.message as string) ??
-      (errorBody.detail as string) ??
-      `Erro ${response.status}`;
-    throw new ApiRequestError({
-      status: response.status,
-      message,
-      detail: JSON.stringify(errorBody),
-    });
-  }
-
-  // 204 No Content
-  if (response.status === 204) return undefined as T;
-
-  return response.json() as Promise<T>;
+  return resultados;
 }
 
 // ── Upload helper (multipart/form-data) ─────────────────────────────
 export async function apiUpload<T>(path: string, formData: FormData): Promise<T> {
-  const token = getAccessToken();
-  const headers: Record<string, string> = {};
-
-  if (token) {
-    headers["Authorization"] = `Bearer ${token}`;
-  }
-  // DO NOT set Content-Type — browser will set it with boundary for multipart
-
-  let response = await fetch(`${BASE_URL}${path}`, {
-    method: "POST",
-    headers,
-    body: formData,
-  });
-
-  // Try token refresh on 401
-  if (response.status === 401 && token) {
-    const refreshed = await tryRefreshToken();
-    if (refreshed) {
-      headers["Authorization"] = `Bearer ${getAccessToken()}`;
-      response = await fetch(`${BASE_URL}${path}`, {
-        method: "POST",
-        headers,
-        body: formData,
-      });
-    }
-  }
-
-  if (response.status === 401) {
-    clearTokens();
-    if (typeof window !== "undefined") {
-      window.location.href = "/";
-    }
-    throw new ApiRequestError({ status: 401, message: "Sessão expirada." });
-  }
-
-  if (!response.ok) {
-    let errorBody: Record<string, unknown> = {};
-    try {
-      errorBody = await response.json();
-    } catch {
-      /* empty */
-    }
-    const message =
-      (errorBody.error as string) ??
-      (errorBody.message as string) ??
-      `Erro ${response.status}`;
-    throw new ApiRequestError({
-      status: response.status,
-      message,
-      detail: JSON.stringify(errorBody),
-    });
-  }
-
-  if (response.status === 204) return undefined as T;
-  return response.json() as Promise<T>;
+  // Sem Content-Type: o navegador define o boundary do multipart.
+  const response = await requisitar(path, { method: "POST", body: formData });
+  return tratarResposta<T>(response);
 }
 
 // ── Download helper (returns blob URL) ──────────────────────────────
+/** Devolve uma URL de blob; quem chama deve liberar com URL.revokeObjectURL quando não precisar mais. */
 export async function apiDownloadUrl(path: string): Promise<string> {
-  const token = getAccessToken();
-  const headers: Record<string, string> = {};
-  if (token) headers["Authorization"] = `Bearer ${token}`;
-
-  const response = await fetch(`${BASE_URL}${path}`, { headers });
-
+  const response = await requisitar(path, { method: "GET" });
   if (!response.ok) {
     throw new ApiRequestError({
       status: response.status,
       message: `Erro ao baixar arquivo (${response.status})`,
     });
   }
-
   const blob = await response.blob();
   return URL.createObjectURL(blob);
 }

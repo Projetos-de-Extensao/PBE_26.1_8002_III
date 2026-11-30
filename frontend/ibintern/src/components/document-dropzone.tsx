@@ -16,21 +16,24 @@ export function DocumentDropzone({
 }) {
   const [file, setFile] = useState<File | null>(null);
 
-  const onDrop = useCallback((accepted: File[], rejections: FileRejection[]) => {
-    if (rejections.length) {
-      const r = rejections[0];
-      if (r.errors.some((e) => e.code === "file-too-large")) {
-        toast.error("Tamanho máximo excedido (5MB).");
-      } else {
-        toast.error("Arquivo inválido. Apenas PDF é permitido.");
+  const onDrop = useCallback(
+    (accepted: File[], rejections: FileRejection[]) => {
+      if (rejections.length) {
+        const r = rejections[0];
+        if (r.errors.some((e) => e.code === "file-too-large")) {
+          toast.error("Tamanho máximo excedido (5MB).");
+        } else {
+          toast.error("Arquivo inválido. Apenas PDF é permitido.");
+        }
+        return;
       }
-      return;
-    }
-    const f = accepted[0];
-    if (!f) return;
-    setFile(f);
-    onFile(f);
-  }, [onFile]);
+      const f = accepted[0];
+      if (!f) return;
+      setFile(f);
+      onFile(f);
+    },
+    [onFile],
+  );
 
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
     onDrop,
@@ -65,7 +68,9 @@ export function DocumentDropzone({
     <div
       {...getRootProps()}
       className={`flex flex-col items-center justify-center rounded-lg border-2 border-dashed p-8 text-center cursor-pointer transition-colors ${
-        isDragActive ? "border-primary bg-primary/5" : "border-border hover:border-primary/50 hover:bg-muted/40"
+        isDragActive
+          ? "border-primary bg-primary/5"
+          : "border-border hover:border-primary/50 hover:bg-muted/40"
       }`}
     >
       <input {...getInputProps()} />

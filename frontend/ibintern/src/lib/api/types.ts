@@ -4,9 +4,20 @@
 
 // ── Backend enum values (lowercase, matching Django TextChoices) ─────
 
-export type StatusProcesso = "aberto" | "pendente" | "em_andamento" | "reprovado" | "concluido" | "cancelado";
+export type StatusProcesso =
+  | "aberto"
+  | "pendente"
+  | "em_andamento"
+  | "reprovado"
+  | "concluido"
+  | "cancelado";
 export type StatusContrato = "pendente" | "analise_sec" | "aprovado" | "reprovado";
-export type StatusRelatorio = "aguardando_validacao" | "pendente" | "analise_coord" | "aprovado" | "reprovado";
+export type StatusRelatorio =
+  | "aguardando_validacao"
+  | "pendente"
+  | "analise_coord"
+  | "aprovado"
+  | "reprovado";
 export type Veredito = "aprovado" | "reprovado";
 export type Unidade = "barra" | "botafogo";
 
@@ -133,6 +144,11 @@ export interface Processo {
   matricula_aluno: string;
   matricula_secretaria: string;
   matricula_coordenacao: string;
+  aluno_nome?: string;
+  curso?: string;
+  criado_em?: string;
+  /** Último contrato enviado (ou null). */
+  contrato?: NestedContrato | null;
 }
 
 // ProcessoDetailSerializer output (detail view)
@@ -237,7 +253,6 @@ export interface MeuHistoricoItem {
   justificativa: string;
 }
 
-
 // ── Dashboard (indicadores agregados) ────────────────────────────────
 // GET /dashboard/indicadores/?meses=12
 
@@ -267,7 +282,12 @@ export interface DashboardIndicadores {
     periodo_minimo: number;
     por_periodo: { periodo: number; alunos: number; estagiando: number }[];
     por_unidade: { unidade: string; label: string; alunos: number; estagiando: number }[];
-    por_curso: { curso: string; alunos: number; estagiando: number; percentual_estagiando: number }[];
+    por_curso: {
+      curso: string;
+      alunos: number;
+      estagiando: number;
+      percentual_estagiando: number;
+    }[];
   };
   processos: {
     total: number;

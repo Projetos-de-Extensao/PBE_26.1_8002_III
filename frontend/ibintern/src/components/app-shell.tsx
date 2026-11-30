@@ -1,10 +1,25 @@
 import { Link, Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useEffect, useState, type ReactNode } from "react";
-import { LayoutDashboard, Inbox, Users, LogOut, PanelLeft, PanelLeftOpen, History, BarChart3 } from "lucide-react";
-import { useAppStore } from "@/store/app-store";
+import {
+  LayoutDashboard,
+  Inbox,
+  Users,
+  LogOut,
+  PanelLeft,
+  PanelLeftOpen,
+  History,
+  BarChart3,
+  Loader2,
+} from "lucide-react";
+import { homeForRole, useAppStore, type Role } from "@/store/app-store";
 import { Button } from "@/components/ui/button";
 
-interface NavItem { to: string; label: string; icon: React.ComponentType<{ className?: string }>; roles: Array<"aluno" | "secretaria" | "coordenador"> }
+interface NavItem {
+  to: string;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+  roles: Array<"aluno" | "secretaria" | "coordenador">;
+}
 
 const NAV: NavItem[] = [
   { to: "/dashboard/aluno", label: "Meu Estágio", icon: LayoutDashboard, roles: ["aluno"] },
@@ -15,25 +30,46 @@ const NAV: NavItem[] = [
   { to: "/dashboards", label: "Dashboards", icon: BarChart3, roles: ["secretaria", "coordenador"] },
 ];
 
-export function AppShell({ children }: { children?: ReactNode }) {
+/**
+ * Layout das páginas autenticadas.
+ * `roles` restringe a página a determinados perfis: quem não tem acesso volta para a sua página inicial.
+ */
+export function AppShell({ children, roles }: { children?: ReactNode; roles?: Role[] }) {
   const user = useAppStore((s) => s.user);
+  const isHydrating = useAppStore((s) => s.isHydrating);
   const logout = useAppStore((s) => s.logout);
   const navigate = useNavigate();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const [collapsed, setCollapsed] = useState(false);
 
-  useEffect(() => {
-    if (!user) navigate({ to: "/" });
-  }, [user, navigate]);
+  const semPermissao = !!user && !!roles && !roles.includes(user.role);
 
-  if (!user) return null;
+  useEffect(() => {
+    if (isHydrating) return;
+    if (!user) navigate({ to: "/" });
+    else if (semPermissao) navigate({ to: homeForRole(user.role) });
+  }, [user, isHydrating, semPermissao, navigate]);
+
+  if (isHydrating) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-background">
+        <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+      </div>
+    );
+  }
+
+  if (!user || semPermissao) return null;
 
   const items = NAV.filter((n) => n.roles.includes(user.role));
 
   return (
     <div className="flex min-h-screen w-full bg-background">
-      <aside className={`hidden md:flex shrink-0 flex-col border-r bg-sidebar transition-all duration-300 ${collapsed ? "w-16" : "w-64"}`}>
-        <div className={`flex border-b transition-all duration-300 ${collapsed ? "items-center justify-center h-[73px] px-0" : "h-[73px] items-center justify-between pl-6 pr-2"}`}>
+      <aside
+        className={`hidden md:flex shrink-0 flex-col border-r bg-sidebar transition-all duration-300 ${collapsed ? "w-16" : "w-64"}`}
+      >
+        <div
+          className={`flex border-b transition-all duration-300 ${collapsed ? "items-center justify-center h-[73px] px-0" : "h-[73px] items-center justify-between pl-6 pr-2"}`}
+        >
           {collapsed ? (
             <button
               onClick={() => setCollapsed(false)}
@@ -51,7 +87,11 @@ export function AppShell({ children }: { children?: ReactNode }) {
             </button>
           ) : (
             <>
-              <img src="/logo.png" alt="IbIntern Logo" className="h-10 object-contain animate-in fade-in duration-200" />
+              <img
+                src="/logo.png"
+                alt="IbIntern Logo"
+                className="h-10 object-contain animate-in fade-in duration-200"
+              />
               <Button
                 variant="ghost"
                 size="icon"
@@ -99,8 +139,12 @@ export function AppShell({ children }: { children?: ReactNode }) {
             </div>
             {!collapsed && (
               <div className="min-w-0">
-                <p className="text-sm font-medium leading-tight truncate">{user.nome ?? user.username}</p>
-                <p className="text-xs text-muted-foreground leading-tight capitalize truncate">{user.role}</p>
+                <p className="text-sm font-medium leading-tight truncate">
+                  {user.nome ?? user.username}
+                </p>
+                <p className="text-xs text-muted-foreground leading-tight capitalize truncate">
+                  {user.role}
+                </p>
               </div>
             )}
           </Link>
@@ -108,7 +152,10 @@ export function AppShell({ children }: { children?: ReactNode }) {
             variant="outline"
             size="sm"
             className={`w-full justify-start gap-2 ${collapsed ? "justify-center px-0" : ""}`}
-            onClick={() => { logout(); navigate({ to: "/" }); }}
+            onClick={() => {
+              logout();
+              navigate({ to: "/" });
+            }}
             title={collapsed ? "Sair" : undefined}
           >
             <LogOut className="h-4 w-4 shrink-0" />
@@ -120,7 +167,17 @@ export function AppShell({ children }: { children?: ReactNode }) {
       <div className="flex-1 flex flex-col min-w-0">
         <header className="md:hidden relative flex items-center justify-center border-b bg-card h-16 px-4">
           <img src="/logo.png" alt="IbIntern Logo" className="h-12 object-contain" />
-          <Button variant="ghost" size="sm" className="absolute right-4" onClick={() => { logout(); navigate({ to: "/" }); }}>Sair</Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="absolute right-4"
+            onClick={() => {
+              logout();
+              navigate({ to: "/" });
+            }}
+          >
+            Sair
+          </Button>
         </header>
         <main className="flex-1 min-w-0">{children ?? <Outlet />}</main>
       </div>
@@ -128,7 +185,15 @@ export function AppShell({ children }: { children?: ReactNode }) {
   );
 }
 
-export function PageHeader({ title, description, action }: { title: string; description?: string; action?: ReactNode }) {
+export function PageHeader({
+  title,
+  description,
+  action,
+}: {
+  title: string;
+  description?: string;
+  action?: ReactNode;
+}) {
   return (
     <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4 mb-8">
       <div>
@@ -173,7 +238,9 @@ export function StatusBadge({ status }: { status: string }) {
   const label = STATUS_LABELS[status] ?? status;
   const style = STATUS_STYLES[status] ?? "bg-muted text-muted-foreground";
   return (
-    <span className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium ${style}`}>
+    <span
+      className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium ${style}`}
+    >
       {label}
     </span>
   );
