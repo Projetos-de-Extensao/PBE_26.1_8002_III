@@ -50,6 +50,14 @@ export const auth = {
       body: { aceito: true },
     }),
 
+  /** Envia por e-mail o link para criar uma nova senha. */
+  esqueciSenha: (matricula: string) =>
+    apiFetch<{ detail: string }>("/auth/esqueci-senha/", { method: "POST", body: { matricula } }),
+
+  /** Define a nova senha usando o uid/token do link recebido por e-mail. */
+  redefinirSenha: (data: { uid: string; token: string; new_password: string }) =>
+    apiFetch<{ detail: string }>("/auth/redefinir-senha/", { method: "POST", body: data }),
+
   /** Exportação dos dados pessoais do usuário logado (LGPD, art. 18). */
   meusDados: () => apiFetch<Record<string, unknown>>("/auth/meus-dados/"),
 };

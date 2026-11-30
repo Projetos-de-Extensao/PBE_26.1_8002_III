@@ -1,5 +1,9 @@
 from django.contrib.auth import authenticate
 from django.contrib.auth.password_validation import validate_password
+from django.contrib.auth.tokens import default_token_generator
+from django.utils.encoding import force_bytes, force_str
+from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
+from rest_framework.throttling import ScopedRateThrottle
 from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework.views import APIView
 from rest_framework.response import Response
@@ -21,6 +25,8 @@ from .serializers import (
     MessageResponseSerializer,
     LogoutRequestSerializer,
     AceiteTermosRequestSerializer,
+    EsqueciSenhaRequestSerializer,
+    RedefinirSenhaRequestSerializer,
     UserMeSerializer,
 )
 
@@ -272,3 +278,103 @@ class MeusDadosAPIView(APIView):
         response = Response(dados, status=status.HTTP_200_OK)
         response["Content-Disposition"] = 'attachment; filename="meus-dados-ibintern.json"'
         return response
+
+
+# ── Recuperação de senha ─────────────────────────────────────────────────────
+
+MENSAGEM_ESQUECI_SENHA = (
+    "Se a matrícula estiver cadastrada, enviamos um link para o e-mail institucional "
+    "associado a ela. O link vale por 1 hora."
+)
+
+
+class EsqueciSenhaAPIView(APIView):
+    """
+    Envia por e-mail um link de uso único para criar uma nova senha.
+    A resposta é sempre a mesma, exista ou não a matrícula (não revela quem tem conta).
+    """
+    permission_classes = [AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "recuperar_senha"
+
+    @extend_schema(
+        summary="Esqueci minha senha",
+        request=EsqueciSenhaRequestSerializer,
+        responses={200: MessageResponseSerializer},
+    )
+    def post(self, request):
+        serializer = EsqueciSenhaRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        matricula = serializer.validated_data["matricula"].strip()
+
+        user = get_user_model().objects.filter(matricula=matricula, is_active=True).first()
+        aluno_inativo = user is not None and Aluno.objects.filter(pk=user.pk, is_ativo=False).exists()
+        if user is not None and user.email and not aluno_inativo:
+            uid = urlsafe_base64_encode(force_bytes(user.pk))
+            token = default_token_generator.make_token(user)
+            link = f"{settings.FRONTEND_URL}/redefinir-senha?uid={uid}&token={token}"
+            from core.email_tasks import enviar_email_redefinicao_senha
+            enviar_email_redefinicao_senha.delay(user.email, user.nome, user.matricula, link)
+            auditoria.registrar(request, RegistroAuditoria.Acao.SENHA_RECUPERACAO_SOLICITADA, usuario=user)
+
+        return Response({"detail": MENSAGEM_ESQUECI_SENHA}, status=status.HTTP_200_OK)
+
+
+class RedefinirSenhaAPIView(APIView):
+    """Define a nova senha a partir do link recebido por e-mail."""
+    permission_classes = [AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "recuperar_senha"
+
+    @extend_schema(
+        summary="Redefinir senha com o link do e-mail",
+        request=RedefinirSenhaRequestSerializer,
+        responses={200: MessageResponseSerializer},
+    )
+    def post(self, request):
+        serializer = RedefinirSenhaRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        dados = serializer.validated_data
+
+        link_invalido = Response(
+            {
+                "detail": "Este link é inválido ou expirou. Peça um novo em “Esqueci minha senha”.",
+                "code": "link_invalido",
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+        try:
+            pk = force_str(urlsafe_base64_decode(dados["uid"]))
+            user = get_user_model().objects.get(pk=pk, is_active=True)
+        except (TypeError, ValueError, OverflowError, get_user_model().DoesNotExist):
+            return link_invalido
+        if not default_token_generator.check_token(user, dados["token"]):
+            return link_invalido
+
+        try:
+            validate_password(dados["new_password"], user=user)
+        except DjangoValidationError as erro:
+            return Response(
+                {"detail": " ".join(erro.messages), "new_password": erro.messages, "code": "weak_password"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        # Trocar a senha invalida o token (ele depende do hash da senha): o link não pode ser reutilizado.
+        user.set_password(dados["new_password"])
+        user.precisa_redefinir_senha = False
+        user.save(update_fields=["password", "precisa_redefinir_senha"])
+
+        # Encerra as sessões abertas (refresh tokens) em outros dispositivos.
+        from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
+        for outstanding in OutstandingToken.objects.filter(user=user):
+            BlacklistedToken.objects.get_or_create(token=outstanding)
+
+        # Libera um eventual bloqueio por tentativas de login erradas.
+        from axes.utils import reset as axes_reset
+        axes_reset(username=user.matricula)
+
+        auditoria.registrar(request, RegistroAuditoria.Acao.SENHA_REDEFINIDA, usuario=user)
+        return Response(
+            {"detail": "Senha alterada. Entre com a nova senha."},
+            status=status.HTTP_200_OK,
+        )

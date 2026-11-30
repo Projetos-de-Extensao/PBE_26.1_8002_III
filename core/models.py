@@ -18,7 +18,7 @@ from django.contrib.auth.models import AbstractUser
 
 class Usuario(AbstractUser):
     username = None
-    matricula = models.CharField(max_length=30, unique=True, db_index=True, verbose_name="Matrícula")    
+    matricula = models.CharField(max_length=30, unique=True, db_index=True, verbose_name="Matrícula")
     nome = models.CharField(max_length=255, verbose_name="Nome")
     email = models.EmailField(verbose_name="E-mail", validators=[validar_email_institucional], default="")
     unidade = models.CharField(max_length=15, choices=Unidade)
@@ -86,7 +86,7 @@ class Curso(models.Model):
     class Meta:
         verbose_name = "Curso"
         verbose_name_plural = "Cursos"
-    
+
     def __str__(self):
         return self.nome
 
@@ -112,7 +112,7 @@ class Processo(models.Model):
     @property
     def nome_processo(self):
         return self.nome_empresa + " - " + self.data_criacao.strftime("%d/%m/%Y")
-    
+
     def __str__(self):
         return self.nome_processo
 
@@ -121,14 +121,14 @@ class Contrato(models.Model):
     Termo legal e formal do estágio.
     Regras Críticas:
     1. A duração não pode exceder 24 meses (validado no Serializer), exceto para alunos PCD.
-    2. Possui um campo flag 'conflito_grade' preenchido automaticamente por um Signal 
+    2. Possui um campo flag 'conflito_grade' preenchido automaticamente por um Signal
        para alertar os avaliadores se o horário bate com as aulas do aluno.
     """
     arquivo = models.FileField(upload_to=upload_contrato_path, verbose_name="Arquivo", validators=[validar_pdf_e_tamanho_seguro])
     data_upload = models.DateField(verbose_name="Data de Upload", default=timezone.now)
     cnpj_empresa = models.CharField(max_length=14, verbose_name="CNPJ da empresa", null=True, blank=True)
     nome_empresa = models.CharField(max_length=255, verbose_name="Nome da empresa", null=True, blank=True)
-    data_inicio = models.DateField(verbose_name="Data de Início", null=True, blank=True)   
+    data_inicio = models.DateField(verbose_name="Data de Início", null=True, blank=True)
     data_termino = models.DateField(verbose_name="Data de Término", null=True, blank=True)
     apolice_seguro = models.CharField(max_length=100, verbose_name="Apólice de Seguro", null=True, blank=True)
     plano_atividade = models.BooleanField(default=False, verbose_name="Plano de Atividade", null=True, blank=True)
@@ -147,7 +147,7 @@ class Contrato(models.Model):
     class Meta:
         verbose_name = "Contrato"
         verbose_name_plural = "Contratos"
-    
+
     def __str__(self):
         return self.nome_contrato
 
@@ -167,7 +167,7 @@ class HistoricoAvaliacao(models.Model):
 
     class Meta:
         abstract = True
-        
+
 class HistoricoAvaliacaoRelatorio(HistoricoAvaliacao):
     """
     Auditoria inalterável da decisão do Coordenador sobre um relatório.
@@ -205,7 +205,7 @@ class Horarios(models.Model):
     class Meta:
         verbose_name = "Grade Horária"
         verbose_name_plural = "Grades Horárias"
-    
+
     def __str__(self):
         return f"{self.dia} - {self.turno}"
 
@@ -225,13 +225,13 @@ def verificar_conflito_grade(sender, instance, action, **kwargs):
         aluno = instance.processoId.aluno
         horarios_contrato = instance.horarios_atividade.all()
         grade_aluno = aluno.grade.all()
-        
+
         conflito = False
         for horario in horarios_contrato:
             if horario in grade_aluno:
                 conflito = True
                 break
-        
+
         if instance.conflito_grade != conflito:
             instance.conflito_grade = conflito
             Contrato.objects.filter(id=instance.id).update(conflito_grade=conflito)
@@ -361,6 +361,8 @@ class RegistroAuditoria(models.Model):
         LOGIN_FALHOU = 'login_falhou', 'Tentativa de login sem sucesso'
         LOGOUT = 'logout', 'Logout'
         SENHA_DEFINIDA = 'senha_definida', 'Senha definida no primeiro acesso'
+        SENHA_RECUPERACAO_SOLICITADA = 'senha_recuperacao', 'Pedido de redefinição de senha'
+        SENHA_REDEFINIDA = 'senha_redefinida', 'Senha redefinida pelo link do e-mail'
         TERMOS_ACEITOS = 'termos_aceitos', 'Aceite dos termos de uso e privacidade'
         DADOS_EXPORTADOS = 'dados_exportados', 'Exportação dos próprios dados (LGPD)'
         ALUNO_CRIADO = 'aluno_criado', 'Aluno cadastrado'

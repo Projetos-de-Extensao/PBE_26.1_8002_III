@@ -27,6 +27,16 @@ class PrimeiroAcessoRequestSerializer(serializers.Serializer):
     old_password = serializers.CharField(write_only=True, help_text="Senha temporária atual")
     new_password = serializers.CharField(write_only=True, help_text="Nova senha a ser cadastrada")
 
+class EsqueciSenhaRequestSerializer(serializers.Serializer):
+    matricula = serializers.CharField(help_text="Matrícula do usuário")
+
+
+class RedefinirSenhaRequestSerializer(serializers.Serializer):
+    uid = serializers.CharField()
+    token = serializers.CharField()
+    new_password = serializers.CharField(write_only=True)
+
+
 class AceiteTermosRequestSerializer(serializers.Serializer):
     aceito = serializers.BooleanField(help_text="true para aceitar os termos vigentes")
 

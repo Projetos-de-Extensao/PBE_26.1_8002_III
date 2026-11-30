@@ -169,6 +169,8 @@ REST_FRAMEWORK = {
     'DEFAULT_THROTTLE_RATES': {
         'anon': os.environ.get('THROTTLE_ANON', '300/hour'),
         'user': os.environ.get('THROTTLE_USER', '5000/hour'),
+        # Pedidos de "esqueci minha senha" por IP (evita uso para spam de e-mails)
+        'recuperar_senha': os.environ.get('THROTTLE_RECUPERAR_SENHA', '5/hour'),
     },
 }
 
@@ -280,6 +282,12 @@ else:
 # Tempo (s) que os indicadores do dashboard ficam em cache. Qualquer alteração em
 # alunos, processos, contratos ou relatórios invalida o cache na hora.
 CACHE_TTL_INDICADORES = int(os.environ.get('CACHE_TTL_INDICADORES', '300'))
+
+# ── Recuperação de senha ────────────────────────────────────────────────────
+# Endereço público do front-end, usado para montar o link enviado por e-mail.
+FRONTEND_URL = os.environ.get('FRONTEND_URL', 'http://localhost:5173').rstrip('/')
+# Validade do link de redefinição de senha (segundos).
+PASSWORD_RESET_TIMEOUT = int(os.environ.get('PASSWORD_RESET_TIMEOUT', '3600'))
 
 # ── LGPD ────────────────────────────────────────────────────────────────────
 # Ao publicar uma nova versão dos Termos de Uso e da Política de Privacidade,

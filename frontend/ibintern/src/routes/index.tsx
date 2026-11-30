@@ -9,6 +9,7 @@ import { Label } from "@/components/ui/label";
 import { auth } from "@/lib/api/endpoints";
 import { ApiRequestError, clearTokens, setTokens } from "@/lib/api/client";
 import { toast } from "sonner";
+import { EsqueciSenha } from "@/components/esqueci-senha";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -38,6 +39,7 @@ function LoginPage() {
 
   // Primeiro acesso state
   const [showPrimeiroAcesso, setShowPrimeiroAcesso] = useState(false);
+  const [showEsqueci, setShowEsqueci] = useState(false);
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
 
@@ -201,7 +203,9 @@ function LoginPage() {
       <div className="flex items-center justify-center p-6 sm:p-12">
         <div className="w-full max-w-sm">
           <img src="/logo.png" alt="IbIntern" className="mb-10 h-9 object-contain lg:hidden" />
-          {!showPrimeiroAcesso ? (
+          {showEsqueci ? (
+            <EsqueciSenha matriculaInicial={username} onVoltar={() => setShowEsqueci(false)} />
+          ) : !showPrimeiroAcesso ? (
             <>
               <h2 className="font-display text-2xl font-semibold text-primary mb-2">Entrar</h2>
               <p className="text-sm text-muted-foreground mb-8">
@@ -227,7 +231,16 @@ function LoginPage() {
                 </div>
 
                 <div>
-                  <Label htmlFor="password">Senha</Label>
+                  <div className="flex items-center justify-between">
+                    <Label htmlFor="password">Senha</Label>
+                    <button
+                      type="button"
+                      onClick={() => setShowEsqueci(true)}
+                      className="text-xs font-medium text-primary hover:underline"
+                    >
+                      Esqueci minha senha
+                    </button>
+                  </div>
                   <div className="relative mt-1.5">
                     <Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                     <Input

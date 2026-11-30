@@ -29,13 +29,14 @@
       max-width: 600px;
       margin: 0 auto;
       background-color: #ffffff;
-      border-radius: 12px;
+      border-radius: 6px;
       overflow: hidden;
-      box-shadow: 0 4px 24px rgba(0, 0, 0, 0.08);
+      border: 1px solid #dee2e6;
     }
 
     .email-header {
-      background: linear-gradient(135deg, #1a237e 0%, #283593 50%, #3949ab 100%);
+      background-color: #002555;
+      border-bottom: 4px solid #d9c3a0;
       padding: 32px 40px;
       text-align: center;
     }
@@ -61,7 +62,7 @@
 
     .greeting {
       font-size: 18px;
-      color: #1a237e;
+      color: #002555;
       font-weight: 600;
       margin: 0 0 16px 0;
     }
@@ -76,7 +77,7 @@
     .status-badge {
       display: inline-block;
       padding: 8px 20px;
-      border-radius: 50px;
+      border-radius: 4px;
       font-size: 14px;
       font-weight: 600;
       text-transform: uppercase;
@@ -109,8 +110,8 @@
 
     .info-box {
       background-color: #f5f7fa;
-      border-left: 4px solid #3949ab;
-      border-radius: 0 8px 8px 0;
+      border-left: 4px solid #002555;
+      border-radius: 0 4px 4px 0;
       padding: 20px 24px;
       margin: 24px 0;
     }
@@ -151,7 +152,18 @@
 
     .email-footer .brand {
       font-weight: 600;
-      color: #1a237e;
+      color: #002555;
+    }
+
+    .button {
+      display: inline-block;
+      background-color: #002555;
+      color: #ffffff !important;
+      text-decoration: none;
+      font-weight: 600;
+      font-size: 15px;
+      padding: 12px 28px;
+      border-radius: 4px;
     }
 
   </style>
@@ -165,8 +177,7 @@
           <div class="email-container">
             <!-- Header -->
             <div class="email-header">
-              <!-- TODO: Substituir o src abaixo pela URL ou caminho da logo do IbIntern que você enviou -->
-              <img src="https://seu-dominio.com.br/static/img/logo-ibintern.png" alt="IbIntern Logo" style="max-height: 60px; height: auto; border: 0; outline: none; text-decoration: none;">
+              <h1>IbIntern</h1>
               <p class="subtitle">Gestão de Estágios Obrigatórios</p>
             </div>
 
