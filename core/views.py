@@ -15,6 +15,7 @@ from .models import Aluno, Processo, Secretaria, Coordenador, Contrato, Relatori
 from .permissions import IsSecretaria, IsAluno, IsCoordenador, perfil_aluno, perfil_coordenador, perfil_secretaria
 from .services.email_service import EmailNotificationService
 from . import auditoria
+from .transacoes import enfileirar
 from .models import RegistroAuditoria
 from core.enums import Veredito, StatusContrato, StatusRelatorio, StatusProcesso
 from rest_framework.exceptions import PermissionDenied
@@ -374,7 +375,7 @@ class UploadContrato(APIView):
         import sys
         if 'pytest' not in sys.modules and FeatureFlag.objects.is_active("async_contract_ai"):
             from core.tasks import processarContratoComIa
-            processarContratoComIa.delay(contrato.id)
+            enfileirar(processarContratoComIa, contrato.id)
         
         return Response(
             {
@@ -494,7 +495,7 @@ class UploadRelatorio(APIView):
         import sys
         if 'pytest' not in sys.modules and FeatureFlag.objects.is_active("async_report_ai"):
             from core.tasks import processarRelatorioComIa
-            processarRelatorioComIa.delay(relatorio.id)
+            enfileirar(processarRelatorioComIa, relatorio.id)
             
         return Response({"detail": "Relatório enviado e coordenação notificada."}, status=status.HTTP_201_CREATED)
 
@@ -672,7 +673,7 @@ class AtualizarContratoAPIView(APIView):
         auditoria.registrar(request, RegistroAuditoria.Acao.CONTRATO_ALTERADO, contrato, campos=sorted(request.data.keys()))
 
         from core.tasks import validarContrato
-        validarContrato.delay(contrato.id, processo.aluno.id)
+        enfileirar(validarContrato, contrato.id, processo.aluno.id)
 
         return Response(serializer.data, status=status.HTTP_200_OK)
 
@@ -700,7 +701,7 @@ class AtualizarRelatorioAPIView(APIView):
 
         if FeatureFlag.objects.is_active("report_evaluation_ai"):
             from core.tasks import avaliarRelatorioComIa
-            avaliarRelatorioComIa.delay(relatorio.id)
+            enfileirar(avaliarRelatorioComIa, relatorio.id)
 
         return Response(serializer.data, status=status.HTTP_200_OK)
 

@@ -5,6 +5,7 @@ from django.db import models
 from .enums import DiasDaSemana, Turno, StatusContrato, StatusProcesso, StatusRelatorio, Veredito
 from .models import Aluno, Contrato, FeatureFlag, HistoricoAvaliacaoContrato, HistoricoAvaliacaoRelatorio, Horarios, Relatorio
 from . import email_tasks
+from .transacoes import enfileirar
 
 PREFIXO_REPROVACAO_AUTOMATICA = "Reprovação Automática pelo Sistema:"
 PREFIXO_VALIDACAO_AUTOMATICA = "Validação Automática pelo Sistema:"
@@ -98,7 +99,7 @@ def processarContratoComIa(self, fileId):
             contrato.horarios_atividade.add(horario)
 
     # Dispara a validação do contrato
-    validarContrato.delay(contrato.id, contrato.processoId.aluno.id)
+    enfileirar(validarContrato, contrato.id, contrato.processoId.aluno.id)
 
 @shared_task
 def validarContrato(fileId, alunoId):
@@ -232,7 +233,7 @@ def processarRelatorioComIa(self, relatorio_id):
     relatorio.save()
 
     if FeatureFlag.objects.is_active("report_evaluation_ai"):
-        avaliarRelatorioComIa.delay(relatorio.id)
+        enfileirar(avaliarRelatorioComIa, relatorio.id)
 
 @shared_task(bind=True, max_retries=3)
 def avaliarRelatorioComIa(self, relatorio_id):

@@ -1,9 +1,14 @@
 """
 Serviço de notificação por email.
 
+Os e-mails só são enfileirados depois que a transação do banco é confirmada.
+
 Delega o envio real para tasks Celery assíncronas,
 garantindo que as views retornem imediatamente sem bloqueio.
 """
+
+
+from core.transacoes import enfileirar
 
 
 class EmailNotificationService:
@@ -20,7 +25,7 @@ class EmailNotificationService:
             nome_documento: Tipo do documento (ex: 'Contrato de Estágio').
         """
         from core.email_tasks import enviar_email_novo_envio
-        enviar_email_novo_envio.delay(email_destino, nome_aluno, nome_documento)
+        enfileirar(enviar_email_novo_envio, email_destino, nome_aluno, nome_documento)
 
     @staticmethod
     def notificar_avaliacao(email_destino, nome_aluno, status, observacoes=""):
@@ -35,7 +40,8 @@ class EmailNotificationService:
             observacoes: Observações do avaliador (opcional).
         """
         from core.email_tasks import enviar_email_avaliacao
-        enviar_email_avaliacao.delay(
+        enfileirar(
+            enviar_email_avaliacao,
             email_destino, nome_aluno, str(status), observacoes
         )
 
@@ -45,6 +51,7 @@ class EmailNotificationService:
         Notifica a secretaria sobre a atualização da grade horária do aluno.
         """
         from core.email_tasks import enviar_email_grade_atualizada
-        enviar_email_grade_atualizada.delay(
+        enfileirar(
+            enviar_email_grade_atualizada,
             email_destino, nome_aluno, matricula_aluno, grade_slots
         )

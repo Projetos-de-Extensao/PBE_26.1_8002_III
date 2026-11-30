@@ -107,6 +107,10 @@ else:
         }
     }
 
+# Cada requisição é uma transação: ou tudo é gravado, ou nada (ex.: avaliação + status do
+# contrato + status do processo). E-mails e tarefas só saem depois do commit (core.transacoes).
+DATABASES['default']['ATOMIC_REQUESTS'] = True
+
 AUTH_PASSWORD_VALIDATORS = [
     {
         'NAME': 'django.contrib.auth.password_validation.UserAttributeSimilarityValidator',
@@ -343,3 +347,32 @@ if LOG_FILE:
         'filters': ['contexto', 'mascarar'],
     }
     LOGGING['root']['handlers'].append('arquivo')
+
+# ── Monitoramento de erros (Sentry) ─────────────────────────────────────────
+# Opcional: com SENTRY_DSN definido, erros da API e das tasks são enviados ao Sentry
+# (ou a qualquer serviço compatível, como GlitchTip). Nenhum dado pessoal é enviado:
+# sem IP, cookies ou corpo da requisição, e mensagens passam pela mesma máscara dos logs.
+SENTRY_DSN = os.environ.get('SENTRY_DSN', '')
+if SENTRY_DSN:
+    import sentry_sdk
+    from sentry_sdk.integrations.celery import CeleryIntegration
+    from sentry_sdk.integrations.django import DjangoIntegration
+
+    def _sentry_before_send(event, hint):
+        from core.observability import mascarar
+        for excecao in (event.get('exception') or {}).get('values', []):
+            if excecao.get('value'):
+                excecao['value'] = mascarar(str(excecao['value']))
+        if event.get('logentry', {}).get('message'):
+            event['logentry']['message'] = mascarar(event['logentry']['message'])
+        event.get('request', {}).pop('data', None)
+        return event
+
+    sentry_sdk.init(
+        dsn=SENTRY_DSN,
+        integrations=[DjangoIntegration(), CeleryIntegration()],
+        environment=os.environ.get('SENTRY_ENVIRONMENT', 'producao' if not DEBUG else 'desenvolvimento'),
+        traces_sample_rate=float(os.environ.get('SENTRY_TRACES_SAMPLE_RATE', '0.05')),
+        send_default_pii=False,
+        before_send=_sentry_before_send,
+    )

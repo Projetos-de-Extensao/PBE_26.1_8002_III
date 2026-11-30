@@ -180,3 +180,19 @@ class TestLGPD:
             modulo.lerContrato("Estagiário: João, CPF 123.456.789-09, e-mail joao@ibmec.edu.br")
         enviado = gerar.call_args.kwargs['contents']
         assert '123.456.789-09' not in enviado and 'joao@' not in enviado
+
+
+# ── Tarefas só depois do commit ──────────────────────────────────────────────
+
+@pytest.mark.django_db
+class TestDisparoAposCommit:
+    def test_tarefa_so_roda_depois_do_commit(self, settings, django_capture_on_commit_callbacks):
+        from core.transacoes import ao_confirmar
+        settings.EXECUTAR_APOS_COMMIT_IMEDIATAMENTE = False
+        chamadas = []
+        with django_capture_on_commit_callbacks(execute=False) as callbacks:
+            ao_confirmar(chamadas.append, "email")
+            assert chamadas == []  # nada é enviado antes do commit
+        for callback in callbacks:
+            callback()
+        assert chamadas == ["email"]

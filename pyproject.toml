@@ -22,6 +22,7 @@ dependencies = [
     "python-dateutil==2.9.0.post0",
     "python-dotenv>=1.2.2",
     "redis>=5.2.0",
+    "sentry-sdk[django,celery]>=2.19.0,<3",
     "whitenoise>=6.9.0",
 ]
 

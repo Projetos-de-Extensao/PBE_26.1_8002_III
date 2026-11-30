@@ -16,6 +16,7 @@ from django.contrib.auth import get_user_model
 from django.conf import settings
 from django.utils import timezone
 from core import auditoria
+from core.transacoes import enfileirar
 from core.models import Aluno, Coordenador, Secretaria, RegistroAuditoria
 
 from .serializers import (
@@ -314,7 +315,7 @@ class EsqueciSenhaAPIView(APIView):
             token = default_token_generator.make_token(user)
             link = f"{settings.FRONTEND_URL}/redefinir-senha?uid={uid}&token={token}"
             from core.email_tasks import enviar_email_redefinicao_senha
-            enviar_email_redefinicao_senha.delay(user.email, user.nome, user.matricula, link)
+            enfileirar(enviar_email_redefinicao_senha, user.email, user.nome, user.matricula, link)
             auditoria.registrar(request, RegistroAuditoria.Acao.SENHA_RECUPERACAO_SOLICITADA, usuario=user)
 
         return Response({"detail": MENSAGEM_ESQUECI_SENHA}, status=status.HTTP_200_OK)
