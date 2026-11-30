@@ -188,7 +188,7 @@ Detalhes e pendências que dependem da instituição: [docs/Transicao/operacao_l
 
 ## ☁️ Deploy
 
-- **API (Render):** build command `./build.sh`; start command `gunicorn setup.wsgi:application --bind 0.0.0.0:$PORT`.
+- **API (Render):** build command `./build.sh`; start command `gunicorn setup.wsgi:application --bind 0.0.0.0:$PORT`; health check `/saude/`.
   Variáveis obrigatórias: `DJANGO_SECRET_KEY`, `DEBUG=False`, `ALLOWED_HOSTS`, `DATABASE_URL`, `CORS_ALLOWED_ORIGINS` (URL do front) e `GEMINI_API_KEY`.
   Recomendadas para pico de acesso: `REDIS_URL` e `WEB_CONCURRENCY`; com o pooler do Supabase (porta 6543), `DB_TRANSACTION_POOLER=True`.
 - **Imagem Docker da API:** o `Dockerfile` roda `migrate` e `gunicorn` (com arquivos estáticos servidos pelo WhiteNoise).

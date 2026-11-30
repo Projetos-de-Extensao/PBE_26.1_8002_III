@@ -196,3 +196,16 @@ class TestDisparoAposCommit:
         for callback in callbacks:
             callback()
         assert chamadas == ["email"]
+
+
+@pytest.mark.django_db
+class TestSaude:
+    def test_saude_ok_sem_login(self):
+        resp = APIClient().get('/saude/')
+        assert resp.status_code == 200
+        assert json.loads(resp.content) == {"status": "ok", "banco": "ok", "cache": "ok"}
+
+    def test_saude_indica_falha_do_cache(self):
+        with patch('core.saude.cache.get', return_value=None):
+            resp = APIClient().get('/saude/')
+        assert resp.status_code == 503

@@ -104,6 +104,13 @@ else:
         'default': {
             'ENGINE': 'django.db.backends.sqlite3',
             'NAME': BASE_DIR / 'db.sqlite3',
+            # SQLite (uso local): com acessos simultâneos, espera a vez em vez de
+            # devolver "database is locked". Produção usa PostgreSQL.
+            'OPTIONS': {
+                'timeout': 20,
+                'transaction_mode': 'IMMEDIATE',
+                'init_command': 'PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;',
+            },
         }
     }
 
@@ -198,7 +205,8 @@ PASSWORD_HASHERS = [
 if not DEBUG:
     # Atrás do proxy do Render/Heroku o HTTPS termina no proxy.
     SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
-    SECURE_SSL_REDIRECT = True
+    # Só desligue em ambiente interno de testes sem HTTPS (ex.: teste de carga no CI).
+    SECURE_SSL_REDIRECT = os.environ.get('SECURE_SSL_REDIRECT', 'True') == 'True'
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
     SECURE_HSTS_SECONDS = 31536000

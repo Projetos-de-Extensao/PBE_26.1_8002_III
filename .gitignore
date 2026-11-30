@@ -77,3 +77,5 @@ frontend/ibintern/.env
 frontend/ibintern/test-results/
 frontend/ibintern/playwright-report/
 frontend/ibintern/blob-report/
+db.sqlite3-wal
+db.sqlite3-shm

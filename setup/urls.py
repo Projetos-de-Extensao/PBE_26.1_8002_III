@@ -3,11 +3,14 @@ from django.contrib import admin
 from django.urls import path, include
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView, SpectacularRedocView
 
+from core.saude import saude
+
 handler500 = 'core.observability.handler500'
 
 
 urlpatterns = [
     path('admin/', admin.site.urls),
+    path('saude/', saude, name='saude'),
     path('auth/', include('user_auth.urls')),
     path('', include('core.urls')),
 

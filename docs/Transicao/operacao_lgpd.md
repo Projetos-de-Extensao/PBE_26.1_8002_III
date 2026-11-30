@@ -40,7 +40,23 @@ Os registros não podem ser alterados nem apagados pela aplicação.
 | **Gunicorn com vários workers** (`WEB_CONCURRENCY`) | Atende requisições em paralelo. |
 | **Front: cache das consultas por 30 s** e sem recarregar ao trocar de aba | Reduz requisições repetidas em momentos de muito uso. |
 
-> Não foi feito teste de carga com tráfego real. Antes de um período de pico (ex.: prazo de entrega de relatórios), vale rodar um teste de carga contra o ambiente de homologação.
+### Teste de carga
+
+O script `scripts/teste_carga.py` (sem dependências) simula usuários simultâneos — 80% alunos, 10% Secretaria, 10% Coordenação — que fazem login e navegam pelas telas mais usadas, e mostra p50/p95/p99 e erros por rota.
+
+```bash
+# API com a configuração de produção (gunicorn, PostgreSQL, Redis) via Docker:
+docker compose -f docker-compose.yml -f docker-compose.carga.yml up -d --build web
+python scripts/teste_carga.py --url http://localhost:8000 --usuarios 50 --duracao 60
+```
+
+- **No CI:** o job "Docker" sobe essa configuração a cada push/PR, confere as migrations num PostgreSQL limpo e roda 50 usuários por 60 s, falhando se mais de 1% das requisições der erro ou se o p95 de alguma tela passar de 1,5 s.
+- **Medição local** (servidor de desenvolvimento do Django com SQLite, ou seja, pior que produção): 20 usuários simultâneos, ~66 req/s, **0 erros**, p95 abaixo de 100 ms nas telas. O login fica em ~0,5 s (p50) porque o hash de senha Argon2 é propositalmente lento; isso protege contra força bruta, mas num pico de logins simultâneos é a rota que mais consome CPU — dimensione `WEB_CONCURRENCY` (processos do gunicorn) pelo número de CPUs.
+- O teste de carga ajudou a achar um erro real: com o SQLite, logins simultâneos davam erro 500 ("database is locked"). Corrigido com espera e modo WAL no SQLite (produção usa PostgreSQL, que não tem esse problema).
+
+### Saúde da API
+
+`GET /saude/` responde 200 quando banco e cache estão funcionando e 503 caso contrário. Configure-o como *health check* no Render.
 
 ## LGPD
 

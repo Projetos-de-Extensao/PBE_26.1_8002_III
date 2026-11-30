@@ -24,7 +24,7 @@ logger_requisicoes = logging.getLogger("ibintern.requests")
 logger_erros = logging.getLogger("ibintern.errors")
 
 # Rotas que não precisam de log de acesso (ruído).
-_ROTAS_SILENCIOSAS = ("/static/", "/favicon.ico")
+_ROTAS_SILENCIOSAS = ("/static/", "/favicon.ico", "/saude/")
 
 
 def get_request_id() -> str:
