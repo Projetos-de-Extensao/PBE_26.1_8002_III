@@ -68,5 +68,10 @@ local_settings.py
 # Svgs PlantUml
 docs/assets/Diagramas/out/
 
-# Independent Frontends
-ibintern/
+# Front-end (frontend/ibintern)
+frontend/ibintern/node_modules/
+frontend/ibintern/dist/
+frontend/ibintern/.output/
+frontend/ibintern/.vinxi/
+frontend/ibintern/.tanstack/
+frontend/ibintern/.env

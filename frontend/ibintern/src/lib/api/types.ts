@@ -237,3 +237,58 @@ export interface MeuHistoricoItem {
   justificativa: string;
 }
 
+
+// ── Dashboard (indicadores agregados) ────────────────────────────────
+// GET /dashboard/indicadores/?meses=12
+
+export interface ContagemStatus {
+  status: string;
+  label: string;
+  total: number;
+}
+
+export interface ResumoAvaliacoes {
+  avaliacoes: number;
+  aprovados: number;
+  reprovados: number;
+  taxa_aprovacao: number;
+}
+
+export interface DashboardIndicadores {
+  escopo: "geral" | "area";
+  gerado_em: string;
+  alunos: {
+    total: number;
+    ativos: number;
+    elegiveis: number;
+    estagiando: number;
+    elegiveis_estagiando: number;
+    percentual_estagiando: number;
+    periodo_minimo: number;
+    por_periodo: { periodo: number; alunos: number; estagiando: number }[];
+    por_unidade: { unidade: string; label: string; alunos: number; estagiando: number }[];
+    por_curso: { curso: string; alunos: number; estagiando: number; percentual_estagiando: number }[];
+  };
+  processos: {
+    total: number;
+    por_status: ContagemStatus[];
+    por_mes: { mes: string; total: number }[];
+    top_empresas: { empresa: string; total: number }[];
+  };
+  contratos: {
+    total: number;
+    por_status: ContagemStatus[];
+    em_fila: number;
+    com_conflito_grade: number;
+    duracao_media_dias: number | null;
+    contratos_com_vigencia: number;
+    avaliacoes: ResumoAvaliacoes;
+  };
+  relatorios: {
+    total: number;
+    por_status: ContagemStatus[];
+    em_fila: number;
+    fora_do_prazo: number;
+    avaliacoes: ResumoAvaliacoes;
+  };
+}

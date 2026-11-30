@@ -2,6 +2,7 @@ import { apiFetch, apiUpload, apiDownloadUrl } from "./client";
 import type {
   Aluno,
   Contrato,
+  DashboardIndicadores,
   HistoricoAvaliacaoContrato,
   HistoricoAvaliacaoRelatorio,
   HorarioSlot,
@@ -207,4 +208,11 @@ export const alunoGrade = {
       method: "PATCH",
       body: slots,
     }),
+};
+
+// ── Dashboard ────────────────────────────────────────────────────────
+// GET   /dashboard/indicadores/?meses=  → indicadores agregados (secretaria/coordenador)
+export const dashboard = {
+  indicadores: (meses = 12) =>
+    apiFetch<DashboardIndicadores>(`/dashboard/indicadores/?meses=${meses}`),
 };

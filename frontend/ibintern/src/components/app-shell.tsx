@@ -12,7 +12,7 @@ const NAV: NavItem[] = [
   { to: "/inbox/coordenador", label: "Fila de Pendências", icon: Inbox, roles: ["coordenador"] },
   { to: "/alunos", label: "Gestão de Alunos", icon: Users, roles: ["secretaria", "coordenador"] },
   { to: "/historico", label: "Meu Histórico", icon: History, roles: ["secretaria", "coordenador"] },
-  { to: "/dashboard/coordenador", label: "Dashboards", icon: BarChart3, roles: ["coordenador"] },
+  { to: "/dashboards", label: "Dashboards", icon: BarChart3, roles: ["secretaria", "coordenador"] },
 ];
 
 export function AppShell({ children }: { children?: ReactNode }) {
