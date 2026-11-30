@@ -7,11 +7,18 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 
 load_dotenv(BASE_DIR / '.env')
 
-SECRET_KEY = os.environ.get('DJANGO_SECRET_KEY', 'django-insecure-dev-only-key')
+from django.core.exceptions import ImproperlyConfigured
 
-DEBUG = os.environ.get('DEBUG', 'True') == 'True'
+# Por segurança o padrão é DEBUG desligado; em desenvolvimento defina DEBUG=True no .env.
+DEBUG = os.environ.get('DEBUG', 'False') == 'True'
 
-ALLOWED_HOSTS = os.environ.get('ALLOWED_HOSTS', 'localhost,127.0.0.1').split(',')
+SECRET_KEY = os.environ.get('DJANGO_SECRET_KEY', '')
+if not SECRET_KEY:
+    if not DEBUG:
+        raise ImproperlyConfigured("Defina DJANGO_SECRET_KEY (obrigatória com DEBUG=False).")
+    SECRET_KEY = 'django-insecure-dev-only-key'
+
+ALLOWED_HOSTS = [h.strip() for h in os.environ.get('ALLOWED_HOSTS', 'localhost,127.0.0.1').split(',') if h.strip()]
 
 INSTALLED_APPS = [
     'django.contrib.admin',
@@ -22,7 +29,7 @@ INSTALLED_APPS = [
     'django.contrib.staticfiles',
     'core.apps.CoreConfig',
     'rest_framework',
-    'user_auth', 
+    'user_auth',
     'drf_spectacular',
     'django_filters',
     'corsheaders',
@@ -35,11 +42,19 @@ SPECTACULAR_SETTINGS = {
     'DESCRIPTION': 'Aplicação de gestão de estágios obrigatórios para IES',
     'VERSION': '1.0.0',
     'SERVE_INCLUDE_SCHEMA': False,
+    # Vários modelos têm um campo "status" com opções diferentes: nomes explícitos no schema.
+    'ENUM_NAME_OVERRIDES': {
+        'StatusProcessoEnum': 'core.enums.StatusProcesso',
+        'StatusContratoEnum': 'core.enums.StatusContrato',
+        'StatusRelatorioEnum': 'core.enums.StatusRelatorio',
+        'StatusEmailEnum': 'core.enums.StatusEmail',
+    },
 }
 
 MIDDLEWARE = [
     'corsheaders.middleware.CorsMiddleware',
     'django.middleware.security.SecurityMiddleware',
+    'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
@@ -110,6 +125,11 @@ USE_I18N = True
 USE_TZ = True
 
 STATIC_URL = 'static/'
+STATIC_ROOT = BASE_DIR / 'staticfiles'
+STORAGES = {
+    'default': {'BACKEND': 'django.core.files.storage.FileSystemStorage'},
+    'staticfiles': {'BACKEND': 'whitenoise.storage.CompressedManifestStaticFilesStorage'},
+}
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
@@ -133,17 +153,18 @@ REST_FRAMEWORK = {
         'rest_framework.throttling.UserRateThrottle',
     ],
     # Regra de Negócio/Segurança: Rate Limiting (Throttling)
-    # Protege a API contra ataques de força bruta e DDoS.
-    # Anônimos: 20 req/h. Autenticados: 200 req/h.
+    # Protege a API contra abuso. O limite anônimo é por IP e vale para o login de
+    # toda a rede do campus, por isso não pode ser muito baixo; a força bruta de senha
+    # já é bloqueada por usuário pelo django-axes.
     'DEFAULT_THROTTLE_RATES': {
-        'anon': '20/hour',
-        'user': '200/hour',
+        'anon': os.environ.get('THROTTLE_ANON', '300/hour'),
+        'user': os.environ.get('THROTTLE_USER', '5000/hour'),
     },
 }
 
 SIMPLE_JWT = {
     'ACCESS_TOKEN_LIFETIME': timedelta(minutes=60), # Token de curta duração por segurança
-    'REFRESH_TOKEN_LIFETIME': timedelta(days=1),    
+    'REFRESH_TOKEN_LIFETIME': timedelta(days=1),
     'AUTH_HEADER_TYPES': ('Bearer',),
     'ROTATE_REFRESH_TOKENS': True,
     'BLACKLIST_AFTER_ROTATION': True, # Invalida tokens antigos quando um novo é gerado
@@ -159,6 +180,8 @@ PASSWORD_HASHERS = [
 ]
 
 if not DEBUG:
+    # Atrás do proxy do Render/Heroku o HTTPS termina no proxy.
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
     SECURE_SSL_REDIRECT = True
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
@@ -169,8 +192,8 @@ if not DEBUG:
 EMAIL_BACKEND = os.environ.get('EMAIL_BACKEND', 'django.core.mail.backends.smtp.EmailBackend')
 EMAIL_HOST = os.environ.get('EMAIL_HOST', 'sandbox.smtp.mailtrap.io')
 EMAIL_PORT = int(os.environ.get('EMAIL_PORT', 2525))
-EMAIL_HOST_USER = os.environ.get('EMAIL_USER', '') 
-EMAIL_HOST_PASSWORD = os.environ.get('EMAIL_PASSWORD', '') 
+EMAIL_HOST_USER = os.environ.get('EMAIL_USER', '')
+EMAIL_HOST_PASSWORD = os.environ.get('EMAIL_PASSWORD', '')
 EMAIL_USE_TLS = True
 EMAIL_USE_SSL = False
 DEFAULT_FROM_EMAIL = 'notificacoes@ibintern.com.br'
@@ -183,14 +206,23 @@ CELERY_TASK_SERIALIZER = 'json'
 CELERY_RESULT_SERIALIZER = 'json'
 CELERY_TIMEZONE = TIME_ZONE
 
-# Executa tasks Celery sincronamente (sem broker) por padrão para facilitar testes locais
+# Executa tasks Celery sincronamente (sem broker) por padrão para facilitar testes locais.
+# Em modo síncrono, uma falha da IA ou do SMTP não deve virar erro 500 para o usuário.
 CELERY_TASK_ALWAYS_EAGER = os.environ.get('CELERY_TASK_ALWAYS_EAGER', 'True') == 'True'
-CELERY_TASK_EAGER_PROPAGATES = True
+CELERY_TASK_EAGER_PROPAGATES = False
 
-# CORS
-CORS_ALLOW_ALL_ORIGINS = True
-CORS_ALLOW_CREDENTIALS = True
-CORS_ALLOWED_ORIGINS = os.environ.get('CORS_ALLOWED_ORIGINS', 'http://localhost:3000,http://localhost:8080,http://localhost:8081,http://localhost:5173').split(',')
+# CORS — apenas as origens do front-end configuradas (a autenticação é por JWT no header).
+CORS_ALLOWED_ORIGINS = [
+    o.strip()
+    for o in os.environ.get(
+        'CORS_ALLOWED_ORIGINS',
+        'http://localhost:5173,http://127.0.0.1:5173,http://localhost:8080,http://localhost:3000',
+    ).split(',')
+    if o.strip()
+]
+CSRF_TRUSTED_ORIGINS = [
+    o.strip() for o in os.environ.get('CSRF_TRUSTED_ORIGINS', '').split(',') if o.strip()
+]
 
 # Autenticação: Backend do django-axes DEVE vir antes do backend padrão
 AUTHENTICATION_BACKENDS = [
@@ -202,6 +234,8 @@ AUTHENTICATION_BACKENDS = [
 # Regra de Negócio documentada no caso de uso.
 AXES_FAILURE_LIMIT = 5
 AXES_COOLOFF_TIME = 1  # Desbloqueia após 1 hora
-AXES_LOCKOUT_PARAMETERS = ['username']  # Bloqueia por matrícula (USERNAME_FIELD)
+# Bloqueia a combinação matrícula + IP: impede força bruta sem permitir que um atacante
+# bloqueie a conta de um aluno a partir de outra rede.
+AXES_LOCKOUT_PARAMETERS = [['username', 'ip_address']]
 AXES_RESET_ON_SUCCESS = True  # Reseta o contador quando o login é bem-sucedido
 AXES_VERBOSE = True

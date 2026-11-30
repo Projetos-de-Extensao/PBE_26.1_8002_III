@@ -1,4 +1,5 @@
 import os
+import sys
 import django
 from pathlib import Path
 
@@ -14,16 +15,20 @@ from django.contrib.auth.hashers import make_password
 
 User = get_user_model()
 
-print("------------------------------------------------------------")
-print("Limpando banco de dados...")
-print("------------------------------------------------------------")
-# Deleta primeiro os Contratos e Processos para liberar os links com PROTECT
-Contrato.objects.all().delete()
-Processo.objects.all().delete()
-Curso.objects.all().delete()
-Area.objects.all().delete()
-FeatureFlag.objects.all().delete()
-User.objects.all().delete()
+# O seed é idempotente: cria apenas o que falta.
+# Para APAGAR todos os dados antes de popular, rode: python seed.py --reset
+# (nunca use --reset apontando para o banco compartilhado/de produção).
+if "--reset" in sys.argv:
+    print("------------------------------------------------------------")
+    print("Limpando banco de dados (--reset)...")
+    print("------------------------------------------------------------")
+    # Deleta primeiro os Contratos e Processos para liberar os links com PROTECT
+    Contrato.objects.all().delete()
+    Processo.objects.all().delete()
+    Curso.objects.all().delete()
+    Area.objects.all().delete()
+    FeatureFlag.objects.all().delete()
+    User.objects.all().delete()
 
 print("Iniciando a população do banco de dados (SEED)...")
 print("------------------------------------------------------------")
@@ -39,7 +44,8 @@ coord, created = Coordenador.objects.get_or_create(
         'aceite_lgpd': True
     }
 )
-coord.set_password('senha123')
+if created:  # não redefine a senha de contas já existentes
+    coord.set_password('senha123')
 coord.is_staff = True
 coord.save()
 
@@ -54,7 +60,8 @@ sec, created = Secretaria.objects.get_or_create(
         'aceite_lgpd': True
     }
 )
-sec.set_password('senha123')
+if created:  # não redefine a senha de contas já existentes
+    sec.set_password('senha123')
 sec.is_staff = True
 sec.save()
 
@@ -94,7 +101,8 @@ for i in range(1, 4):
             'curso': curso
         }
     )
-    aluno.set_password('senha123')
+    if created:  # não redefine a senha de contas já existentes
+        aluno.set_password('senha123')
     aluno.save()
     alunos.append(aluno)
     

@@ -1,4 +1,5 @@
 from django.core.exceptions import ValidationError as DjangoValidationError
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 from django.contrib.auth.hashers import make_password
 from .models import *
@@ -53,6 +54,11 @@ class NestedRelatorioSerializer(serializers.ModelSerializer):
         model = Relatorio
         fields = ['id', 'data_upload', 'status', 'fora_do_prazo', 'titulo', 'corpo', 'historico']
 
+class EventoHistoricoSerializer(serializers.Serializer):
+    data = serializers.CharField()
+    evento = serializers.CharField()
+
+
 class NestedProcessoSerializer(serializers.ModelSerializer):
     class Meta:
         model = Processo
@@ -94,7 +100,7 @@ class AlunoSerializer(serializers.ModelSerializer):
             'matricula': {'error_messages': {'unique': "A matrícula ou CPF informados já estão em uso por outro aluno."}},
             'cpf': {'error_messages': {'unique': "A matrícula ou CPF informados já estão em uso por outro aluno."}}
         }
-    
+
     def to_representation(self, instance):
         data = super().to_representation(instance)
         if 'cpf' in data and data['cpf']:
@@ -142,18 +148,19 @@ class ProcessoSerializer(serializers.ModelSerializer):
     class Meta:
         model = Processo
         fields = [
-            "id", "nome_empresa", "empresa", "status", "matricula_aluno", 
-            "matricula_secretaria", "matricula_coordenacao", "aluno_id", 
-            "aluno_nome", "matricula", "curso", "criado_em", "contrato", 
+            "id", "nome_empresa", "empresa", "status", "matricula_aluno",
+            "matricula_secretaria", "matricula_coordenacao", "aluno_id",
+            "aluno_nome", "matricula", "curso", "criado_em", "contrato",
             "relatorios", "historico"
         ]
         read_only_fields = ["id", "criado_em"]
 
-    def get_criado_em(self, obj):
+    def get_criado_em(self, obj) -> str:
         if obj.data_criacao:
             return obj.data_criacao.strftime("%Y-%m-%d")
         return ""
 
+    @extend_schema_field(NestedContratoSerializer(allow_null=True))
     def get_contrato(self, obj):
         # Usa a lista já carregada (prefetch) em vez de uma query extra por processo.
         contratos = sorted(obj.contrato_set.all(), key=lambda c: c.id)
@@ -162,11 +169,12 @@ class ProcessoSerializer(serializers.ModelSerializer):
             return NestedContratoSerializer(c).data
         return None
 
+    @extend_schema_field(EventoHistoricoSerializer(many=True))
     def get_historico(self, obj):
         eventos = []
         if obj.data_criacao:
             eventos.append({"data": obj.data_criacao.strftime("%Y-%m-%d"), "evento": "Processo iniciado"})
-        
+
         for c in obj.contrato_set.all():
             if c.data_upload:
                 eventos.append({"data": c.data_upload.strftime("%Y-%m-%d"), "evento": "Contrato enviado para análise"})
@@ -182,7 +190,7 @@ class ProcessoSerializer(serializers.ModelSerializer):
                 evento_nome = f"Relatório avaliado: {h.veredito} — {h.justificativa}" if h.justificativa else f"Relatório avaliado: {h.veredito}"
                 if h.data_avaliacao:
                     eventos.append({"data": h.data_avaliacao.strftime("%Y-%m-%d"), "evento": evento_nome})
-        
+
         eventos.sort(key=lambda x: x["data"])
         return eventos
 
@@ -212,11 +220,12 @@ class ProcessoDetailSerializer(serializers.ModelSerializer):
         model = Processo
         fields = ["id", "nome_empresa", "status", "aluno", "secretaria", "coordenacao", "contrato", "relatorio", "historico"]
 
+    @extend_schema_field(EventoHistoricoSerializer(many=True))
     def get_historico(self, obj):
         eventos = []
         if obj.data_criacao:
             eventos.append({"data": obj.data_criacao.strftime("%Y-%m-%d"), "evento": "Processo iniciado"})
-        
+
         for c in obj.contrato_set.all():
             if c.data_upload:
                 eventos.append({"data": c.data_upload.strftime("%Y-%m-%d"), "evento": "Contrato enviado para análise"})
@@ -232,7 +241,7 @@ class ProcessoDetailSerializer(serializers.ModelSerializer):
                 evento_nome = f"Relatório avaliado: {h.veredito} — {h.justificativa}" if h.justificativa else f"Relatório avaliado: {h.veredito}"
                 if h.data_avaliacao:
                     eventos.append({"data": h.data_avaliacao.strftime("%Y-%m-%d"), "evento": evento_nome})
-        
+
         eventos.sort(key=lambda x: x["data"])
         return eventos
 
@@ -269,7 +278,7 @@ class RelatorioSerializer(serializers.ModelSerializer):
 
     def create(self, validated_data):
         validated_data['status'] = StatusRelatorio.AGUARDANDO_VALIDACAO
-        return Relatorio.objects.create(**validated_data) 
+        return Relatorio.objects.create(**validated_data)
 
 class AtualizarContratoSerializer(serializers.ModelSerializer):
     class Meta:
@@ -341,14 +350,14 @@ class HistoricoAvaliacaoContratoSerializer(serializers.ModelSerializer):
         veredito = attrs.get('veredito')
         justificativa = attrs.get('justificativa', '')
         contrato = attrs.get('contrato_id')
-        
+
         # Validar justificativa obrigatória se veredito for REPROVADO (Issue 168)
         if veredito == Veredito.REPROVADO:
             if not justificativa or not str(justificativa).strip():
                 raise serializers.ValidationError(
                     {"justificativa": "A justificativa é obrigatória em caso de reprovação."}
                 )
-        
+
         # Validar duração contratual superior a 24 meses (Issue 174)
         if veredito == Veredito.APROVADO and contrato:
             aluno = contrato.processoId.aluno

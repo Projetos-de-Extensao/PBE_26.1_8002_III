@@ -20,15 +20,19 @@ class LoginResponseSerializer(serializers.Serializer):
 class PrimeiroAcessoRequestSerializer(serializers.Serializer):
     """
     Usado no fluxo de redefinição obrigatória de senha (primeiro acesso).
-    Exige a senha antiga temporária e a nova senha que será cadastrada, 
+    Exige a senha antiga temporária e a nova senha que será cadastrada,
     tudo sendo protegido via write_only.
     """
     username = serializers.CharField(max_length=150, help_text="Matrícula do aluno")
     old_password = serializers.CharField(write_only=True, help_text="Senha temporária atual")
     new_password = serializers.CharField(write_only=True, help_text="Nova senha a ser cadastrada")
 
+class LogoutRequestSerializer(serializers.Serializer):
+    refresh = serializers.CharField(help_text="Refresh token a ser invalidado")
+
+
 class MessageResponseSerializer(serializers.Serializer):
-    message = serializers.CharField(help_text="Mensagem descritiva do resultado da operação")
+    detail = serializers.CharField(help_text="Mensagem descritiva do resultado da operação")
 
 class UserMeSerializer(serializers.Serializer):
     """

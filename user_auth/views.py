@@ -1,4 +1,6 @@
 from django.contrib.auth import authenticate
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
@@ -12,6 +14,7 @@ from .serializers import (
     LoginResponseSerializer,
     PrimeiroAcessoRequestSerializer,
     MessageResponseSerializer,
+    LogoutRequestSerializer,
     UserMeSerializer,
 )
 
@@ -47,6 +50,13 @@ class LoginAPIView(APIView):
             return Response(
                 {"detail": "Matrícula ou senha inválidos.", "code": "invalid_credentials"},
                 status=status.HTTP_401_UNAUTHORIZED,
+            )
+
+        aluno = Aluno.objects.filter(pk=user.pk).only('is_ativo').first()
+        if aluno is not None and not aluno.is_ativo:
+            return Response(
+                {"detail": "Cadastro de aluno inativo. Procure a Secretaria.", "code": "inactive_user"},
+                status=status.HTTP_403_FORBIDDEN,
             )
 
         if user.precisa_redefinir_senha:
@@ -96,6 +106,14 @@ class PrimeiroAcessoAPIView(APIView):
                 status=status.HTTP_401_UNAUTHORIZED,
             )
 
+        try:
+            validate_password(new_password, user=user)
+        except DjangoValidationError as erro:
+            return Response(
+                {"detail": " ".join(erro.messages), "new_password": erro.messages, "code": "weak_password"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
         user.set_password(new_password)
         user.precisa_redefinir_senha = False
         user.save(update_fields=["password", "precisa_redefinir_senha"])
@@ -107,11 +125,13 @@ class PrimeiroAcessoAPIView(APIView):
 
 
 class LogoutAPIView(APIView):
-    """Invalida o refresh token (blacklist)."""
+    """Invalida o refresh token (blacklist). O próprio refresh token é a credencial."""
+    permission_classes = [AllowAny]
 
     @extend_schema(
         summary="Logout",
         description="Invalida o refresh token. Requer `refresh` no body.",
+        request=LogoutRequestSerializer,
         responses={204: None},
     )
     def post(self, request):
@@ -165,7 +185,7 @@ class MeAPIView(APIView):
                 {"detail": "Usuário não encontrado.", "code": "user_not_found"},
                 status=status.HTTP_404_NOT_FOUND
             )
-        
+
         role = "DESCONHECIDO"
         if isinstance(usuario_dominio, Aluno):
             role = "ALUNO"

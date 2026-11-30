@@ -132,20 +132,15 @@ class AlunoAPIView(APIView):
             for termo in termos_da_busca:
                 data = data.filter(nome__icontains=termo)
 
-        if not data.exists():
-            return Response(
-                {
-                    "detail": "Nenhum aluno encontrado com os dados informados.",
-                    "sugestao": "Tente buscar apenas pelo primeiro nome ou limpe os filtros e tente novamente.",
-                    "resultados": []
-                },
-                status=status.HTTP_200_OK
-            )
-
         paginator = PageNumberPagination()
         paginated_data = paginator.paginate_queryset(data, request)
         serializer = AlunoSerializer(paginated_data, many=True)
-        return paginator.get_paginated_response(serializer.data)
+        response = paginator.get_paginated_response(serializer.data)
+        if response.data['count'] == 0:
+            # Mantém o formato paginado (o front sempre lê `results`) e adiciona a orientação.
+            response.data['detail'] = "Nenhum aluno encontrado com os dados informados."
+            response.data['sugestao'] = "Tente buscar apenas pelo primeiro nome ou limpe os filtros e tente novamente."
+        return response
 
     @extend_schema(
         request=AlunoSerializer,
