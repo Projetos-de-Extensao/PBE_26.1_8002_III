@@ -1,7 +1,7 @@
 <h1 align="center">📄 IbIntern — Gestão de Documentação de Estágio Obrigatório</h1>
 
 <p align="center">
-  <em>Aplicação completa (API + front-end) para automatizar o fluxo de documentação de estágio do Ibmec</em>
+  <em>API para automatizar o fluxo de documentação de estágio do Ibmec</em>
 </p>
 
 <p align="center">
@@ -69,7 +69,7 @@ A **Secretaria** vê todos os alunos; o **Coordenador** vê apenas os alunos dos
 | Cache | Redis |
 | Banco de dados | PostgreSQL (Supabase em produção; container local no Docker; SQLite sem configuração) |
 | IA | Google Gemini |
-| Front-end | React 19, TanStack Start/Router/Query, Tailwind CSS, shadcn/ui, Recharts |
+| Front-end (repositório próprio) | React 19, TanStack Start/Router/Query, Tailwind CSS, shadcn/ui, Recharts |
 
 ---
 
@@ -82,10 +82,25 @@ A **Secretaria** vê todos os alunos; o **Coordenador** vê apenas os alunos dos
 │   └── services/indicadores.py
 ├── user_auth/            # Login, primeiro acesso, logout e /auth/me/
 ├── setup/                # Configurações do Django e do Celery
-├── frontend/ibintern/    # Front-end React (Vite + TanStack Start)
 ├── docs/                 # Documentação do projeto (MkDocs)
-├── docker-compose.yml    # Ambiente completo: API, worker, RabbitMQ, PostgreSQL e front
+├── scripts/              # Teste de carga
+├── docker-compose.yml    # API, worker, RabbitMQ, PostgreSQL e Redis (+ front com --profile front)
 └── seed.py               # Dados de demonstração (não apaga nada; use --reset para limpar)
+```
+
+## 🔗 Repositórios
+
+| Repositório | Conteúdo |
+|-------------|----------|
+| [**PBE_26.1_8002_III**](https://github.com/Projetos-de-Extensao/PBE_26.1_8002_III) (este) | API Django |
+| [**ibintern**](https://github.com/meus-projetos-com-lovable/ibintern) | Front-end React |
+
+Para rodar tudo junto, clone os dois **lado a lado**:
+
+```
+pasta-de-projetos/
+├── PBE_26.1_8002_III/
+└── ibintern/
 ```
 
 ---
@@ -94,20 +109,23 @@ A **Secretaria** vê todos os alunos; o **Coordenador** vê apenas os alunos dos
 
 ### Método 1: Docker Compose (recomendado)
 
-Sobe tudo de uma vez: API Django, worker Celery, RabbitMQ, PostgreSQL local e o front-end.
+Sobe a API Django, o worker Celery, RabbitMQ, Redis e PostgreSQL local — e, se quiser, o front-end do outro repositório.
 
 **Pré-requisito:** [Docker Desktop](https://www.docker.com/products/docker-desktop/) instalado e rodando.
 
 ```bash
 git clone https://github.com/Projetos-de-Extensao/PBE_26.1_8002_III.git
+git clone https://github.com/meus-projetos-com-lovable/ibintern.git   # front, ao lado
 cd PBE_26.1_8002_III
 cp .env.example .env        # opcional: preencha GEMINI_API_KEY para as automações de IA
-docker compose up --build
+
+docker compose up --build                   # só a API
+docker compose --profile front up --build   # API + front (usa ../ibintern ou FRONTEND_DIR)
 ```
 
 | Serviço | Endereço |
 |---------|----------|
-| Front-end | http://localhost:5173 |
+| Front-end (com `--profile front`) | http://localhost:5173 |
 | API / Swagger | http://localhost:8000/api/docs/ |
 | RabbitMQ | http://localhost:15672 (guest / guest) |
 
@@ -137,35 +155,16 @@ uv run python manage.py runserver         # http://localhost:8000/api/docs/
 uv run celery -A setup worker -l info     # (outro terminal, se CELERY_TASK_ALWAYS_EAGER=False)
 ```
 
-**Front-end:**
-
-```bash
-cd frontend/ibintern
-cp .env.example .env                      # VITE_API_BASE_URL=http://localhost:8000
-npm ci
-npm run dev                               # http://localhost:5173
-```
+**Front-end:** veja o README do [repositório do front](https://github.com/meus-projetos-com-lovable/ibintern).
 
 ### Testes e verificações
 
 ```bash
 uv run pytest                             # testes da API
-
-cd frontend/ibintern
-npm run lint && npx tsc --noEmit          # qualidade e tipos do front
-npm test                                  # testes unitários do front (Vitest)
-npm run build                             # build de produção
+python scripts/teste_carga.py --help      # teste de carga
 ```
 
-**Testes de ponta a ponta (Playwright):** com a API rodando com o `seed.py` e o front em `npm run dev`:
-
-```bash
-cd frontend/ibintern
-npx playwright install chromium           # uma vez (ou use um navegador já instalado: PW_CHANNEL=msedge)
-npm run test:e2e
-```
-
-O GitHub Actions roda tudo isso, inclusive os testes de ponta a ponta, em todo push e pull request para `main` e `develop`.
+O GitHub Actions roda os testes da API, `check --deploy`, as migrations num PostgreSQL limpo (Docker) e o teste de carga em todo push e pull request para `main` e `develop`. Os testes do front — inclusive os de ponta a ponta, que sobem esta API — rodam no repositório do front.
 
 ### Documentação (MkDocs)
 
@@ -192,6 +191,4 @@ Detalhes e pendências que dependem da instituição: [docs/Transicao/operacao_l
   Variáveis obrigatórias: `DJANGO_SECRET_KEY`, `DEBUG=False`, `ALLOWED_HOSTS`, `DATABASE_URL`, `CORS_ALLOWED_ORIGINS` (URL do front) e `GEMINI_API_KEY`.
   Recomendadas para pico de acesso: `REDIS_URL` e `WEB_CONCURRENCY`; com o pooler do Supabase (porta 6543), `DB_TRANSACTION_POOLER=True`.
 - **Imagem Docker da API:** o `Dockerfile` roda `migrate` e `gunicorn` (com arquivos estáticos servidos pelo WhiteNoise).
-- **Front-end:** é um servidor Node com renderização no servidor (SSR). `npm run build` gera a pasta `.output/` e `npm start` sobe o site (porta `PORT`, padrão 3000).
-  Defina `VITE_API_BASE_URL` com a URL pública da API **antes do build** e inclua a URL do front em `CORS_ALLOWED_ORIGINS` e `FRONTEND_URL` da API.
-  Com Docker: `docker build --target prod --build-arg VITE_API_BASE_URL=https://sua-api -t ibintern-front frontend/ibintern`.
+- **Front-end:** deploy feito pelo [repositório do front](https://github.com/meus-projetos-com-lovable/ibintern). Na API, inclua a URL pública do front em `CORS_ALLOWED_ORIGINS` e em `FRONTEND_URL` (usado no link de redefinição de senha).

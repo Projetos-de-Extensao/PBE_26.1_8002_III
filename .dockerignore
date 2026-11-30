@@ -11,6 +11,5 @@ site/
 docs/
 .vscode/
 
-frontend/
 staticfiles/
 media/

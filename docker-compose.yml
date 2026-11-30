@@ -1,9 +1,13 @@
-# Ambiente completo de desenvolvimento: API + worker Celery + RabbitMQ + PostgreSQL + front-end.
+# Ambiente de desenvolvimento: API + worker Celery + RabbitMQ + PostgreSQL + Redis.
 #
-#   docker compose up --build
+#   docker compose up --build                      # só a API
+#   docker compose --profile front up --build      # API + front-end
+#
+# O front-end fica em outro repositório (meus-projetos-com-lovable/ibintern). Para subir
+# tudo junto, clone-o ao lado deste (../ibintern) ou indique o caminho em FRONTEND_DIR.
 #
 # - API / Swagger:  http://localhost:8000/api/docs/
-# - Front-end:      http://localhost:5173
+# - Front-end:      http://localhost:5173 (com --profile front)
 # - RabbitMQ admin: http://localhost:15672 (guest/guest)
 # - Redis: cache compartilhado (indicadores, limite de requisições, feature flags)
 #
@@ -30,7 +34,6 @@ services:
              if [ \"$$SEED_ON_START\" = \"True\" ]; then python seed.py; fi &&
              echo '------------------------------------------------------------' &&
              echo 'API do Django:  http://localhost:8000/api/docs/' &&
-             echo 'Front-end:      http://localhost:5173' &&
              echo '------------------------------------------------------------' &&
              python manage.py runserver 0.0.0.0:8000"
     ports:
@@ -74,14 +77,15 @@ services:
         condition: service_healthy
 
   frontend:
+    profiles: ["front"]
     build:
-      context: ./frontend/ibintern
+      context: ${FRONTEND_DIR:-../ibintern}
       target: dev
     container_name: pbe-frontend
     ports:
       - "5173:5173"
     volumes:
-      - ./frontend/ibintern:/app
+      - ${FRONTEND_DIR:-../ibintern}:/app
       - /app/node_modules
     environment:
       NODE_ENV: development

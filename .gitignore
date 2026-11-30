@@ -66,16 +66,5 @@ local_settings.py
 # Svgs PlantUml
 docs/assets/Diagramas/out/
 
-# Front-end (frontend/ibintern)
-frontend/ibintern/node_modules/
-frontend/ibintern/dist/
-frontend/ibintern/.output/
-frontend/ibintern/.nitro/
-frontend/ibintern/.vinxi/
-frontend/ibintern/.tanstack/
-frontend/ibintern/.env
-frontend/ibintern/test-results/
-frontend/ibintern/playwright-report/
-frontend/ibintern/blob-report/
 db.sqlite3-wal
 db.sqlite3-shm
