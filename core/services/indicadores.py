@@ -20,6 +20,7 @@ from core.enums import (
     Unidade,
     Veredito,
 )
+from core.permissions import perfil_coordenador
 from core.models import (
     Aluno,
     Contrato,
@@ -87,8 +88,8 @@ def calcular_indicadores(user, hoje: date | None = None, meses: int = 12) -> dic
 
     if hasattr(user, 'coordenador') and not hasattr(user, 'secretaria'):
         escopo = 'area'
-        alunos = alunos.filter(curso__areaId__coordenador=user.coordenador)
-        processos = processos.filter(aluno__curso__areaId__coordenador=user.coordenador)
+        alunos = alunos.filter(curso__areaId__coordenador=perfil_coordenador(user))
+        processos = processos.filter(aluno__curso__areaId__coordenador=perfil_coordenador(user))
 
     contratos = Contrato.objects.filter(processoId__in=processos)
     relatorios = Relatorio.objects.filter(processo_id__in=processos)
