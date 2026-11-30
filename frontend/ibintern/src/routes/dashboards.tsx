@@ -177,7 +177,7 @@ function DashboardConteudo({ data }: { data: DashboardIndicadores }) {
   return (
     <div className="space-y-6">
       {/* ── KPIs ───────────────────────────────────────────────────────── */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <KpiCard
           icon={<Users className="h-4 w-4" />}
           label="Alunos estagiando"
@@ -286,7 +286,7 @@ function DashboardConteudo({ data }: { data: DashboardIndicadores }) {
       </div>
 
       {/* ── Status ─────────────────────────────────────────────────────── */}
-      <div className="grid gap-4 lg:grid-cols-3">
+      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
         <StatusCard
           titulo="Processos por status"
           itens={processos.por_status}
@@ -307,8 +307,8 @@ function DashboardConteudo({ data }: { data: DashboardIndicadores }) {
       </div>
 
       {/* ── Tabelas ────────────────────────────────────────────────────── */}
-      <div className="grid gap-4 lg:grid-cols-3">
-        <Card className="p-6 lg:col-span-2">
+      <div className="grid gap-4 xl:grid-cols-3">
+        <Card className="p-6 xl:col-span-2">
           <CardTitulo
             titulo="Alunos por curso"
             subtitulo={`alunos ativos a partir do ${alunos.periodo_minimo}º período`}
