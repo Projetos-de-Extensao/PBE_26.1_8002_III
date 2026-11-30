@@ -20,15 +20,33 @@ class LoginResponseSerializer(serializers.Serializer):
 class PrimeiroAcessoRequestSerializer(serializers.Serializer):
     """
     Usado no fluxo de redefinição obrigatória de senha (primeiro acesso).
-    Exige a senha antiga temporária e a nova senha que será cadastrada, 
+    Exige a senha antiga temporária e a nova senha que será cadastrada,
     tudo sendo protegido via write_only.
     """
     username = serializers.CharField(max_length=150, help_text="Matrícula do aluno")
     old_password = serializers.CharField(write_only=True, help_text="Senha temporária atual")
     new_password = serializers.CharField(write_only=True, help_text="Nova senha a ser cadastrada")
 
+class EsqueciSenhaRequestSerializer(serializers.Serializer):
+    matricula = serializers.CharField(help_text="Matrícula do usuário")
+
+
+class RedefinirSenhaRequestSerializer(serializers.Serializer):
+    uid = serializers.CharField()
+    token = serializers.CharField()
+    new_password = serializers.CharField(write_only=True)
+
+
+class AceiteTermosRequestSerializer(serializers.Serializer):
+    aceito = serializers.BooleanField(help_text="true para aceitar os termos vigentes")
+
+
+class LogoutRequestSerializer(serializers.Serializer):
+    refresh = serializers.CharField(help_text="Refresh token a ser invalidado")
+
+
 class MessageResponseSerializer(serializers.Serializer):
-    message = serializers.CharField(help_text="Mensagem descritiva do resultado da operação")
+    detail = serializers.CharField(help_text="Mensagem descritiva do resultado da operação")
 
 class UserMeSerializer(serializers.Serializer):
     """
@@ -40,3 +58,6 @@ class UserMeSerializer(serializers.Serializer):
     email = serializers.EmailField(help_text="E-mail do usuário")
     matricula = serializers.CharField(help_text="Matrícula do usuário")
     role = serializers.CharField(help_text="Papel do usuário (ALUNO, SECRETARIA, COORDENADOR)")
+    aceite_lgpd = serializers.BooleanField(help_text="Se o usuário aceitou a versão vigente dos termos")
+    aceite_lgpd_em = serializers.DateTimeField(allow_null=True, help_text="Data do último aceite")
+    versao_termos = serializers.CharField(help_text="Versão vigente dos termos de uso e privacidade")

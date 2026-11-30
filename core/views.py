@@ -1,34 +1,62 @@
 import os
 from django.shortcuts import get_object_or_404
 from django.db import IntegrityError
+from django.db.models import Prefetch
 from django.http import FileResponse, Http404
 from rest_framework.response import Response
 from rest_framework.pagination import PageNumberPagination
 from rest_framework import status, serializers
-from rest_framework_simplejwt.authentication import JWTAuthentication
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 from drf_spectacular.utils import extend_schema, OpenApiParameter, inline_serializer
 from drf_spectacular.types import OpenApiTypes
 from .serializers import *
 from .models import Aluno, Processo, Secretaria, Coordenador, Contrato, Relatorio, HistoricoAvaliacaoContrato, Horarios, FeatureFlag
-from .permissions import IsSecretaria, IsAluno, IsCoordenador
+from .permissions import IsSecretaria, IsAluno, IsCoordenador, perfil_aluno, perfil_coordenador, perfil_secretaria
 from .services.email_service import EmailNotificationService
+from . import auditoria
+from .transacoes import enfileirar
+from .models import RegistroAuditoria
 from core.enums import Veredito, StatusContrato, StatusRelatorio, StatusProcesso
 from rest_framework.exceptions import PermissionDenied
+
+def is_secretaria(user):
+    return hasattr(user, 'secretaria')
+
+
+def is_coordenador_restrito(user):
+    """Coordenador que não é Secretaria: só enxerga alunos da própria área."""
+    return hasattr(user, 'coordenador') and not hasattr(user, 'secretaria')
+
 
 def is_user_staff(user):
     """
     Verifica se o usuário pertence à camada administrativa (Secretaria ou Coordenador).
-    Utiliza um mecanismo de "cache" na requisição (adicionando '_cached_is_staff' ao user)
-    para evitar bater no banco de dados múltiplas vezes na mesma view.
+
+    O papel é decidido pelo vínculo do próprio usuário (herança multi-tabela),
+    nunca pelo e-mail: e-mail não é único e poderia ser usado para se passar por staff.
     """
     if hasattr(user, '_cached_is_staff'):
         return user._cached_is_staff
-    is_staff = Secretaria.objects.filter(email=user.email).exists() or \
-               Coordenador.objects.filter(email=user.email).exists()
+    is_staff = hasattr(user, 'secretaria') or hasattr(user, 'coordenador')
     user._cached_is_staff = is_staff
     return is_staff
+
+
+def get_aluno_do_coordenador_ou_403(user, aluno):
+    """Garante que um coordenador só atue sobre alunos dos cursos da sua área."""
+    if is_coordenador_restrito(user) and aluno.curso.areaId.coordenador_id != perfil_coordenador(user).pk:
+        raise PermissionDenied("Você não tem permissão para acessar alunos de outra área/curso.")
+    return aluno
+
+
+def parse_id(valor, campo):
+    """Converte um identificador vindo da requisição em int, devolvendo 400 se for inválido."""
+    try:
+        return int(valor)
+    except (TypeError, ValueError):
+        raise serializers.ValidationError({campo: "Informe um identificador numérico válido."})
+
 
 def get_processo_seguro(processo_id, user, prefetch=None, select=None):
     """
@@ -45,12 +73,12 @@ def get_processo_seguro(processo_id, user, prefetch=None, select=None):
         queryset = queryset.select_related(*select)
     if prefetch:
         queryset = queryset.prefetch_related(*prefetch)
-        
-    processo = get_object_or_404(queryset, id=processo_id)
+
+    processo = get_object_or_404(queryset, id=parse_id(processo_id, 'processo_id'))
     
     if not is_user_staff(user):
         try:
-            aluno = user.aluno
+            aluno = perfil_aluno(user)
             if processo.aluno != aluno:
                 raise PermissionDenied("Você não tem permissão para acessar este processo.")
         except Aluno.DoesNotExist:
@@ -61,7 +89,7 @@ def get_processo_seguro(processo_id, user, prefetch=None, select=None):
         
         # Se for Coordenador (e não Secretaria), restringe acesso apenas a processos de alunos da sua própria área/curso
         if is_coordenador and not is_secretaria:
-            if processo.aluno.curso.areaId.coordenador != user.coordenador:
+            if processo.aluno.curso.areaId.coordenador != perfil_coordenador(user):
                 raise PermissionDenied("Você não tem permissão para acessar processos de alunos de outra área/curso.")
             
     return processo
@@ -80,25 +108,17 @@ class AlunoAPIView(APIView):
         """
         Lista alunos do sistema.
         - Secretaria: vê todos os alunos.
-        - Coordenador: vê apenas os alunos vinculados a processos onde ele é o coordenador responsável.
+        - Coordenador: vê apenas os alunos dos cursos da sua área.
+        - Aluno: vê apenas o próprio cadastro.
         O uso de `select_related('curso')` e `prefetch_related('aluno')`
         resolve um problema grave de performance conhecido como N+1 Queries.
         """
         data = Aluno.objects.select_related('curso').prefetch_related('aluno').all()
 
-        # Filtra por área do coordenador se o usuário logado for um coordenador e não for secretaria
-        is_secretaria = Secretaria.objects.filter(email=request.user.email).exists()
-        if not is_secretaria:
-            try:
-                coordenador = Coordenador.objects.get(email=request.user.email)
-                # Retorna apenas alunos que têm pelo menos um processo vinculado a este coordenador
-                aluno_matriculas = Processo.objects.filter(
-                    coordenacao=coordenador
-                ).values_list('aluno__matricula', flat=True).distinct()
-                data = data.filter(matricula__in=aluno_matriculas)
-            except Coordenador.DoesNotExist:
-                # Usuário não é coordenador
-                pass
+        if not is_user_staff(request.user):
+            data = data.filter(pk=request.user.pk)
+        elif is_coordenador_restrito(request.user):
+            data = data.filter(curso__areaId__coordenador=perfil_coordenador(request.user))
 
         matricula = request.query_params.get('matricula', None)
         cpf = request.query_params.get('cpf', None)
@@ -115,30 +135,30 @@ class AlunoAPIView(APIView):
             for termo in termos_da_busca:
                 data = data.filter(nome__icontains=termo)
 
-        if not data.exists():
-            return Response(
-                {
-                    "detail": "Nenhum aluno encontrado com os dados informados.",
-                    "sugestao": "Tente buscar apenas pelo primeiro nome ou limpe os filtros e tente novamente.",
-                    "resultados": []
-                },
-                status=status.HTTP_200_OK
-            )
-
         paginator = PageNumberPagination()
         paginated_data = paginator.paginate_queryset(data, request)
         serializer = AlunoSerializer(paginated_data, many=True)
-        return paginator.get_paginated_response(serializer.data)
+        response = paginator.get_paginated_response(serializer.data)
+        if response.data['count'] == 0:
+            # Mantém o formato paginado (o front sempre lê `results`) e adiciona a orientação.
+            response.data['detail'] = "Nenhum aluno encontrado com os dados informados."
+            response.data['sugestao'] = "Tente buscar apenas pelo primeiro nome ou limpe os filtros e tente novamente."
+        return response
 
     @extend_schema(
         request=AlunoSerializer,
         responses={201: AlunoSerializer}
     )
     def post(self, request, *args, **kwargs):
-        parsed_data = request.data
-        serializer = AlunoSerializer(data=parsed_data)
+        if not is_user_staff(request.user):
+            raise PermissionDenied("Apenas a Secretaria ou a Coordenação podem cadastrar alunos.")
+        serializer = AlunoSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        curso = serializer.validated_data.get('curso')
+        if is_coordenador_restrito(request.user) and curso and curso.areaId.coordenador_id != perfil_coordenador(request.user).pk:
+            raise PermissionDenied("Você só pode cadastrar alunos em cursos da sua área.")
         serializer.save()
+        auditoria.registrar(request, RegistroAuditoria.Acao.ALUNO_CRIADO, serializer.instance)
         return Response({"detail": "Aluno criado com sucesso!"}, status=status.HTTP_201_CREATED)
 
     @extend_schema(
@@ -155,13 +175,18 @@ class AlunoAPIView(APIView):
         matricula = request.query_params.get('matricula_aluno', None)
         if matricula:
             try:
-                old_data = Aluno.objects.get(matricula=matricula)
+                old_data = Aluno.objects.select_related('curso__areaId').get(matricula=matricula)
             except Aluno.DoesNotExist:
                 return Response({"detail": "Aluno não encontrado"}, status=status.HTTP_404_NOT_FOUND)
-            
+            get_aluno_do_coordenador_ou_403(request.user, old_data)
+
             serializer = AlunoSerializer(old_data, data=parsed_data, partial=True)
             serializer.is_valid(raise_exception=True)
+            novo_curso = serializer.validated_data.get('curso')
+            if is_coordenador_restrito(request.user) and novo_curso and novo_curso.areaId.coordenador_id != perfil_coordenador(request.user).pk:
+                raise PermissionDenied("Você só pode mover alunos para cursos da sua área.")
             serializer.save()
+            auditoria.registrar(request, RegistroAuditoria.Acao.ALUNO_ALTERADO, old_data, campos=sorted(k for k in parsed_data.keys() if k != 'senha'))
             return Response({"detail": "updated"}, status=status.HTTP_200_OK)
         else:
             return Response({"detail": "Matrícula não informada"}, status=status.HTTP_400_BAD_REQUEST)
@@ -178,16 +203,18 @@ class ProcessoAPIView(APIView):
         responses={200: ProcessoSerializer(many=True)}
     )
     def get(self, request, *args, **kwargs):
-        if is_user_staff(request.user):
-            data = Processo.objects.select_related('aluno', 'secretaria', 'coordenacao').all()
-            if hasattr(request.user, 'coordenador') and not hasattr(request.user, 'secretaria'):
-                data = data.filter(aluno__curso__areaId__coordenador=request.user.coordenador)
-        else:
-            try:
-                aluno = request.user.aluno
-                data = Processo.objects.filter(aluno=aluno)
-            except Aluno.DoesNotExist:
-                data = Processo.objects.none()  
+        data = Processo.objects.select_related(
+            'aluno__curso', 'secretaria', 'coordenacao'
+        ).prefetch_related(
+            Prefetch('contrato_set', queryset=Contrato.objects.order_by('id').prefetch_related(
+                'historicoavaliacaocontrato_set__avaliador')),
+            Prefetch('relatorio_set', queryset=Relatorio.objects.order_by('id').prefetch_related(
+                'historicoavaliacaorelatorio_set__avaliador')),
+        )
+        if not is_user_staff(request.user):
+            data = data.filter(aluno_id=request.user.pk)
+        elif is_coordenador_restrito(request.user):
+            data = data.filter(aluno__curso__areaId__coordenador=perfil_coordenador(request.user))
 
         matricula_aluno = request.query_params.get('matricula_aluno', None)
         status_filtro = request.query_params.get('status', None)
@@ -218,21 +245,33 @@ class ProcessoAPIView(APIView):
         parsed_data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
         
         # UC-08: iniciar_processo (Regras de Negócio)
-        try:
-            if hasattr(request.user, 'cpf'):
-                aluno_logado = request.user
-            else:
-                aluno_logado = request.user.aluno
-            parsed_data['matricula_aluno'] = aluno_logado.matricula
-        except (Aluno.DoesNotExist, AttributeError):
-            if 'matricula_aluno' not in parsed_data:
-                return Response(
-                    {"detail": "Secretaria/Coordenação deve selecionar a matrícula do aluno."}, 
-                    status=status.HTTP_400_BAD_REQUEST
-                )
+        # Aluno sempre abre processo para si mesmo; staff precisa informar a matrícula.
+        if not is_user_staff(request.user):
+            parsed_data['matricula_aluno'] = request.user.matricula
+        elif not parsed_data.get('matricula_aluno'):
+            return Response(
+                {"detail": "Secretaria/Coordenação deve selecionar a matrícula do aluno."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
 
+        # Todo processo nasce "aberto": o status só avança pelo fluxo de avaliação.
+        parsed_data['status'] = StatusProcesso.ABERTO
         serializer = ProcessoSerializer(data=parsed_data)
         serializer.is_valid(raise_exception=True)
+
+        aluno = serializer.validated_data['aluno']
+        get_aluno_do_coordenador_ou_403(request.user, aluno)
+
+        # A coordenação responsável é sempre a da área do curso do aluno.
+        coordenacao = aluno.curso.areaId.coordenador
+        secretaria = serializer.validated_data.get('secretaria')
+        if secretaria is None:
+            secretaria = perfil_secretaria(request.user) if is_secretaria(request.user) else Secretaria.objects.order_by('id').first()
+        if secretaria is None:
+            return Response(
+                {"detail": "Nenhuma secretaria cadastrada para receber o processo."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
 
         grupo = request.user.groups.first()
         cargo = grupo.name if grupo else ""
@@ -244,8 +283,9 @@ class ProcessoAPIView(APIView):
         username = getattr(request.user, 'matricula', '') or getattr(request.user, 'username', '') or ""
         criado_por_string = f"{cargo} {nome_completo} ({username})".strip()[:100]
 
-        try:    
-            serializer.save(criado_por=criado_por_string)
+        try:
+            serializer.save(criado_por=criado_por_string, coordenacao=coordenacao, secretaria=secretaria)
+            auditoria.registrar(request, RegistroAuditoria.Acao.PROCESSO_CRIADO, serializer.instance)
             return Response({"detail": "Processo criado com sucesso"}, status=status.HTTP_201_CREATED)
         except IntegrityError:
             return Response({"detail": "Esse processo já existe"}, status=status.HTTP_409_CONFLICT)
@@ -268,6 +308,7 @@ class ProcessoAPIView(APIView):
             serializer = ProcessoSerializer(old_data, data=parsed_data, partial=True)
             serializer.is_valid(raise_exception=True)
             serializer.save()
+            auditoria.registrar(request, RegistroAuditoria.Acao.PROCESSO_ALTERADO, old_data, campos=sorted(parsed_data.keys()))
             return Response({"detail": "updated"}, status=status.HTTP_200_OK)
         else:
             return Response({"detail": "Id não informado"}, status=status.HTTP_400_BAD_REQUEST)
@@ -318,6 +359,7 @@ class UploadContrato(APIView):
         serializer.is_valid(raise_exception=True)
         
         contrato = serializer.save(processoId=processo)
+        auditoria.registrar(request, RegistroAuditoria.Acao.CONTRATO_ENVIADO, contrato)
         
         aluno = contrato.processoId.aluno
         from django.conf import settings
@@ -333,7 +375,7 @@ class UploadContrato(APIView):
         import sys
         if 'pytest' not in sys.modules and FeatureFlag.objects.is_active("async_contract_ai"):
             from core.tasks import processarContratoComIa
-            processarContratoComIa.delay(contrato.id)
+            enfileirar(processarContratoComIa, contrato.id)
         
         return Response(
             {
@@ -351,8 +393,8 @@ class AvaliarContratoAPIView(APIView):
         responses={201: HistoricoAvaliacaoContratoSerializer}
     )
     def post(self, request, *args, **kwargs):
-        contrato_id = request.data.get('contrato_id')
-        
+        contrato_id = parse_id(request.data.get('contrato_id'), 'contrato_id')
+
         # Verificar se já existe avaliação manual realizada (auditoria preserva automáticas)
         has_manual = HistoricoAvaliacaoContrato.objects.filter(contrato_id=contrato_id).exclude(
             observacoes__startswith="Reprovação Automática pelo Sistema:"
@@ -368,7 +410,9 @@ class AvaliarContratoAPIView(APIView):
         # Sempre cria uma nova avaliação, ao invés de sobrescrever
         serializer = HistoricoAvaliacaoContratoSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        avaliacao = serializer.save()
+        # O avaliador é sempre o usuário autenticado (não pode ser forjado no corpo da requisição).
+        avaliacao = serializer.save(avaliador=perfil_secretaria(request.user))
+        auditoria.registrar(request, RegistroAuditoria.Acao.CONTRATO_AVALIADO, avaliacao.contrato_id, veredito=avaliacao.veredito)
         contrato = avaliacao.contrato_id
 
         if avaliacao.veredito == Veredito.APROVADO:
@@ -429,6 +473,7 @@ class UploadRelatorio(APIView):
         serializer = RelatorioSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         relatorio = serializer.save(processo_id=processo)
+        auditoria.registrar(request, RegistroAuditoria.Acao.RELATORIO_ENVIADO, relatorio)
         
         # DIV-05: Verificar se o relatório está fora do prazo (>30 dias após aprovação do contrato)
         from django.utils import timezone
@@ -450,7 +495,7 @@ class UploadRelatorio(APIView):
         import sys
         if 'pytest' not in sys.modules and FeatureFlag.objects.is_active("async_report_ai"):
             from core.tasks import processarRelatorioComIa
-            processarRelatorioComIa.delay(relatorio.id)
+            enfileirar(processarRelatorioComIa, relatorio.id)
             
         return Response({"detail": "Relatório enviado e coordenação notificada."}, status=status.HTTP_201_CREATED)
 
@@ -466,20 +511,23 @@ class AvaliarRelatorioAPIView(APIView):
     def post(self, request, *args, **kwargs):
         serializer = HistoricoAvaliacaoRelatorioSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        
-        avaliacao = serializer.save()
-        relatorio = avaliacao.relatorio_id
-        
+
+        relatorio = serializer.validated_data['relatorio_id']
+        # Coordenador só avalia relatórios de alunos da sua área.
+        get_processo_seguro(relatorio.processo_id_id, request.user)
+
+        # O avaliador é sempre o usuário autenticado (não pode ser forjado no corpo da requisição).
+        avaliacao = serializer.save(avaliador=perfil_coordenador(request.user))
+        auditoria.registrar(request, RegistroAuditoria.Acao.RELATORIO_AVALIADO, relatorio, veredito=avaliacao.veredito)
+
+        processo = relatorio.processo_id
         if avaliacao.veredito == Veredito.APROVADO:
-            relatorio.status = StatusRelatorio.APROVADO 
-            processo = relatorio.processo_id
+            relatorio.status = StatusRelatorio.APROVADO
             processo.status = StatusProcesso.CONCLUIDO
             processo.save()
         elif avaliacao.veredito == Veredito.REPROVADO:
+            # O processo continua em andamento para o aluno poder reenviar o relatório corrigido.
             relatorio.status = StatusRelatorio.REPROVADO
-            processo = relatorio.processo_id
-            processo.status = StatusProcesso.CANCELADO
-            processo.save()
         relatorio.save()
         
         aluno = relatorio.processo_id.aluno
@@ -532,13 +580,14 @@ class ReprovarContratoAPIView(APIView):
         processo.status = StatusProcesso.REPROVADO
         processo.save()
 
-        secretaria = request.user.secretaria
+        secretaria = perfil_secretaria(request.user)
         HistoricoAvaliacaoContrato.objects.create(
             observacoes=justificativa,
             veredito=Veredito.REPROVADO,
             avaliador=secretaria,
             contrato_id=contrato
         )
+        auditoria.registrar(request, RegistroAuditoria.Acao.CONTRATO_AVALIADO, contrato, veredito=Veredito.REPROVADO)
 
         EmailNotificationService.notificar_avaliacao(
             email_destino=processo.aluno.email,
@@ -584,7 +633,7 @@ class DownloadContratoAPIView(APIView):
         # Validação de permissão (Aluno só baixa o dele)
         if not is_user_staff(request.user):
             try:
-                aluno = request.user.aluno
+                aluno = perfil_aluno(request.user)
                 if processo.aluno != aluno:
                     return Response({"detail": "Você não tem permissão para baixar este contrato."}, status=status.HTTP_403_FORBIDDEN)
             except Aluno.DoesNotExist:
@@ -598,6 +647,7 @@ class DownloadContratoAPIView(APIView):
         except (FileNotFoundError, ValueError):
             raise Http404("Arquivo físico não encontrado no servidor.")
             
+        auditoria.registrar(request, RegistroAuditoria.Acao.CONTRATO_BAIXADO, contrato)
         return FileResponse(arquivo_open, as_attachment=True, filename=os.path.basename(contrato.arquivo.name))
 
 class AtualizarContratoAPIView(APIView):
@@ -612,7 +662,7 @@ class AtualizarContratoAPIView(APIView):
         responses={200: AtualizarContratoSerializer}
     )
     def patch(self, request, id, *args, **kwargs):
-        processo = get_object_or_404(Processo, id=id)
+        processo = get_processo_seguro(id, request.user)
         contrato = processo.contrato_set.last()
         if not contrato:
             return Response({"detail": "Contrato não encontrado."}, status=status.HTTP_404_NOT_FOUND)
@@ -620,9 +670,10 @@ class AtualizarContratoAPIView(APIView):
         serializer = AtualizarContratoSerializer(contrato, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         serializer.save()
+        auditoria.registrar(request, RegistroAuditoria.Acao.CONTRATO_ALTERADO, contrato, campos=sorted(request.data.keys()))
 
         from core.tasks import validarContrato
-        validarContrato.delay(contrato.id, processo.aluno.id)
+        enfileirar(validarContrato, contrato.id, processo.aluno.id)
 
         return Response(serializer.data, status=status.HTTP_200_OK)
 
@@ -638,7 +689,7 @@ class AtualizarRelatorioAPIView(APIView):
         responses={200: AtualizarRelatorioSerializer}
     )
     def patch(self, request, id, *args, **kwargs):
-        processo = get_object_or_404(Processo, id=id)
+        processo = get_processo_seguro(id, request.user)
         relatorio = processo.relatorio_set.last()
         if not relatorio:
             return Response({"detail": "Relatório não encontrado."}, status=status.HTTP_404_NOT_FOUND)
@@ -646,10 +697,11 @@ class AtualizarRelatorioAPIView(APIView):
         serializer = AtualizarRelatorioSerializer(relatorio, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         serializer.save()
+        auditoria.registrar(request, RegistroAuditoria.Acao.RELATORIO_ALTERADO, relatorio, campos=sorted(request.data.keys()))
 
         if FeatureFlag.objects.is_active("report_evaluation_ai"):
             from core.tasks import avaliarRelatorioComIa
-            avaliarRelatorioComIa.delay(relatorio.id)
+            enfileirar(avaliarRelatorioComIa, relatorio.id)
 
         return Response(serializer.data, status=status.HTTP_200_OK)
 
@@ -663,10 +715,7 @@ class AlunoGradeAPIView(APIView):
         """
         Retorna a grade horária de aulas do aluno logado.
         """
-        try:
-            aluno = Aluno.objects.get(email=request.user.email)
-        except Aluno.DoesNotExist:
-            return Response({"detail": "Aluno não encontrado."}, status=status.HTTP_404_NOT_FOUND)
+        aluno = perfil_aluno(request.user)
         
         grade = aluno.grade.all().order_by('id')
         serializer = HorariosSerializer(grade, many=True)
@@ -682,10 +731,7 @@ class AlunoGradeAPIView(APIView):
         Recebe uma lista de slots contendo {dia, turno}.
         Exemplo: [{"dia": "segunda", "turno": "manha"}, ...]
         """
-        try:
-            aluno = Aluno.objects.get(email=request.user.email)
-        except Aluno.DoesNotExist:
-            return Response({"detail": "Aluno não encontrado."}, status=status.HTTP_404_NOT_FOUND)
+        aluno = perfil_aluno(request.user)
 
         slots = request.data
         if not isinstance(slots, list):
@@ -698,6 +744,11 @@ class AlunoGradeAPIView(APIView):
 
         horarios_instancias = []
         for slot in slots:
+            if not isinstance(slot, dict):
+                return Response(
+                    {"detail": "Cada horário deve ser um objeto no formato {\"dia\": ..., \"turno\": ...}."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
             dia = slot.get('dia')
             turno = slot.get('turno')
             if dia not in valid_dias or turno not in valid_turnos:
@@ -789,8 +840,8 @@ class MeuHistoricoAPIView(APIView):
 
         # Buscar avaliações de Contratos (feitas por Secretaria)
         if tipo_filtro is None or tipo_filtro == 'contrato':
-            try:
-                secretaria = Secretaria.objects.get(email=request.user.email)
+            if is_secretaria(request.user):
+                secretaria = perfil_secretaria(request.user)
                 qs_contratos = HistoricoAvaliacaoContrato.objects.filter(
                     avaliador=secretaria
                 ).select_related('contrato_id__processoId__aluno')
@@ -812,13 +863,11 @@ class MeuHistoricoAPIView(APIView):
                         'observacoes': h.observacoes,
                         'justificativa': h.justificativa or '',
                     })
-            except Secretaria.DoesNotExist:
-                pass
 
         # Buscar avaliações de Relatórios (feitas por Coordenador)
         if tipo_filtro is None or tipo_filtro == 'relatorio':
-            try:
-                coordenador = Coordenador.objects.get(email=request.user.email)
+            if hasattr(request.user, 'coordenador'):
+                coordenador = perfil_coordenador(request.user)
                 qs_relatorios = HistoricoAvaliacaoRelatorio.objects.filter(
                     avaliador=coordenador
                 ).select_related('relatorio_id__processo_id__aluno')
@@ -840,8 +889,6 @@ class MeuHistoricoAPIView(APIView):
                         'observacoes': h.observacoes,
                         'justificativa': h.justificativa or '',
                     })
-            except Coordenador.DoesNotExist:
-                pass
 
         # Ordenar por data mais recente primeiro
         resultados.sort(key=lambda x: x['data_avaliacao'], reverse=True)

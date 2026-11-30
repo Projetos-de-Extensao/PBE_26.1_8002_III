@@ -249,3 +249,64 @@ def enviar_email_grade_atualizada(self, email_destino, nome_aluno, matricula_alu
             email_log.id, email_destino, email_log.tentativas, exc,
         )
         raise  # Re-raise para o autoretry do Celery
+
+
+@shared_task(
+    bind=True,
+    autoretry_for=(SMTPException, ConnectionError, OSError),
+    retry_backoff=30,
+    retry_backoff_max=300,
+    retry_kwargs={'max_retries': 3},
+    acks_late=True,
+    name='core.enviar_email_redefinicao_senha',
+)
+def enviar_email_redefinicao_senha(self, email_destino, nome, matricula, link):
+    """
+    Envia o link de redefinição de senha.
+
+    Segurança: o link contém um token de uso único; ele vai no e-mail, mas NÃO é
+    gravado no EmailLog (quem tem acesso ao admin não pode usar o link de outra pessoa).
+    """
+    from core.models import EmailLog
+    from core.enums import StatusEmail
+
+    assunto = "Ibmec - Redefinição de senha"
+    contexto = {
+        'nome': nome,
+        'matricula': matricula,
+        'validade_minutos': settings.PASSWORD_RESET_TIMEOUT // 60,
+        'ano_atual': _get_ano_atual(),
+    }
+    corpo_html = render_to_string('emails/redefinir_senha.html', {**contexto, 'link': link})
+    corpo_texto = strip_tags(corpo_html)
+    corpo_log = render_to_string('emails/redefinir_senha.html', {**contexto, 'link': '[link omitido]'})
+
+    email_log = EmailLog.objects.create(
+        destinatario=email_destino,
+        assunto=assunto,
+        corpo_texto=strip_tags(corpo_log),
+        corpo_html=corpo_log,
+        status=StatusEmail.PENDENTE,
+        celery_task_id=self.request.id or '',
+    )
+    try:
+        email_log.tentativas += 1
+        email_log.save(update_fields=['tentativas'])
+        msg = EmailMultiAlternatives(
+            subject=assunto,
+            body=corpo_texto,
+            from_email=settings.DEFAULT_FROM_EMAIL,
+            to=[email_destino],
+        )
+        msg.attach_alternative(corpo_html, "text/html")
+        msg.send(fail_silently=False)
+        email_log.status = StatusEmail.ENVIADO
+        email_log.enviado_em = timezone.now()
+        email_log.save(update_fields=['status', 'enviado_em'])
+        logger.info("Email de redefinição de senha enviado [log_id=%s]", email_log.id)
+    except (SMTPException, ConnectionError, OSError) as exc:
+        email_log.status = StatusEmail.FALHOU
+        email_log.erro = str(exc)
+        email_log.save(update_fields=['status', 'erro'])
+        logger.error("Falha ao enviar email de redefinição [log_id=%s]: %s", email_log.id, exc)
+        raise

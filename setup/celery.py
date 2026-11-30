@@ -18,3 +18,32 @@ app.config_from_object('django.conf:settings', namespace='CELERY')
 # Load task modules from all registered Django apps.
 app.autodiscover_tasks()
 
+
+
+# ── Logs das tasks ───────────────────────────────────────────────────────────
+# Cada task usa o próprio id como request_id nos logs, para rastrear a execução.
+from celery.signals import task_failure, task_prerun, task_retry  # noqa: E402
+import logging  # noqa: E402
+
+_logger_tasks = logging.getLogger("ibintern.tasks")
+
+
+@task_prerun.connect
+def _definir_contexto_task(task_id=None, task=None, **kwargs):
+    from core.observability import _request_id, _user_id
+    _request_id.set(f"task-{task_id}")
+    _user_id.set("-")
+    _logger_tasks.info("task iniciada %s", getattr(task, "name", "?"), extra={"task": getattr(task, "name", "?")})
+
+
+@task_retry.connect
+def _logar_retry(request=None, reason=None, **kwargs):
+    _logger_tasks.warning("task será reexecutada %s: %s", getattr(request, "task", "?"), reason)
+
+
+@task_failure.connect
+def _logar_falha(task_id=None, exception=None, sender=None, **kwargs):
+    _logger_tasks.error(
+        "task falhou %s: %s", getattr(sender, "name", "?"), exception,
+        extra={"task": getattr(sender, "name", "?")},
+    )

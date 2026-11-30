@@ -1,0 +1,28 @@
+{% extends "emails/base_email.html" %}
+
+{% block title %}Redefinição de senha — IbIntern{% endblock %}
+
+{% block body %}
+<p class="greeting">Olá, {{ nome }}.</p>
+
+<p class="content">
+  Recebemos um pedido para redefinir a senha da sua conta no sistema de estágios do Ibmec
+  (matrícula <strong>{{ matricula }}</strong>).
+</p>
+
+<p style="text-align: center; margin: 28px 0;">
+  <a href="{{ link }}" class="button">Criar nova senha</a>
+</p>
+
+<p class="content">
+  O link vale por {{ validade_minutos }} minutos e só pode ser usado uma vez.
+  Se você não pediu a redefinição, ignore este e-mail: sua senha continua a mesma.
+</p>
+
+<hr class="divider">
+
+<p class="content" style="font-size: 13px; color: #78909c;">
+  Se o botão não funcionar, copie e cole este endereço no navegador:<br>
+  <span style="word-break: break-all;">{{ link }}</span>
+</p>
+{% endblock %}

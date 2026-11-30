@@ -103,7 +103,7 @@ class TestPatchAluno:
         assert response.status_code == 200
         assert response.data["detail"] == "updated"
         aluno.refresh_from_db()
-        assert aluno.nome == "João santos atualizado"
+        assert aluno.nome == "João Santos Atualizado"  # nome normalizado igual ao cadastro (title case)
 
     def test_atualizar_aluno_nao_encontrado(self, api_client):
         payload = {

@@ -11,3 +11,5 @@ site/
 docs/
 .vscode/
 
+staticfiles/
+media/

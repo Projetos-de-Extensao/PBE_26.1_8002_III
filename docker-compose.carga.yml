@@ -1,0 +1,22 @@
+# Sobreposição para teste de carga com a configuração de produção (gunicorn, DEBUG=False).
+#
+#   docker compose -f docker-compose.yml -f docker-compose.carga.yml up -d --build web
+#   python scripts/teste_carga.py --url http://localhost:8000 --usuarios 50 --duracao 60
+#
+# Use apenas em ambiente de testes: desliga o redirecionamento para HTTPS e
+# aumenta os limites de requisição para medir a API, não o throttling.
+services:
+  web:
+    command: >
+      sh -c "python manage.py migrate --noinput &&
+             python seed.py &&
+             gunicorn setup.wsgi:application --bind 0.0.0.0:8000
+             --workers $${WEB_CONCURRENCY:-4} --timeout 60"
+    environment:
+      DEBUG: "False"
+      DJANGO_SECRET_KEY: teste-de-carga-chave-somente-para-ambiente-de-testes-0123456789
+      SECURE_SSL_REDIRECT: "False"
+      THROTTLE_ANON: 100000/hour
+      THROTTLE_USER: 100000/hour
+      LOG_LEVEL: WARNING
+      WEB_CONCURRENCY: "4"

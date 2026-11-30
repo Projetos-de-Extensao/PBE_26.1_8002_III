@@ -18,13 +18,14 @@ from django.contrib.auth.models import AbstractUser
 
 class Usuario(AbstractUser):
     username = None
-    matricula = models.CharField(max_length=30, unique=True, db_index=True, verbose_name="Matrícula")    
+    matricula = models.CharField(max_length=30, unique=True, db_index=True, verbose_name="Matrícula")
     nome = models.CharField(max_length=255, verbose_name="Nome")
     email = models.EmailField(verbose_name="E-mail", validators=[validar_email_institucional], default="")
-    senha = models.CharField(max_length=255, verbose_name="Senha")
     unidade = models.CharField(max_length=15, choices=Unidade)
     precisa_redefinir_senha = models.BooleanField(default=True, verbose_name="Precisa redefinir senha?")
     aceite_lgpd = models.BooleanField(default=False, verbose_name="Aceite dos Termos de Uso e LGPD")
+    aceite_lgpd_em = models.DateTimeField(null=True, blank=True, verbose_name="Data do aceite dos termos")
+    versao_termos_aceita = models.CharField(max_length=20, blank=True, default="", verbose_name="Versão dos termos aceita")
 
     USERNAME_FIELD = 'matricula'
     REQUIRED_FIELDS = ['nome', 'email']
@@ -85,7 +86,7 @@ class Curso(models.Model):
     class Meta:
         verbose_name = "Curso"
         verbose_name_plural = "Cursos"
-    
+
     def __str__(self):
         return self.nome
 
@@ -111,7 +112,7 @@ class Processo(models.Model):
     @property
     def nome_processo(self):
         return self.nome_empresa + " - " + self.data_criacao.strftime("%d/%m/%Y")
-    
+
     def __str__(self):
         return self.nome_processo
 
@@ -120,14 +121,14 @@ class Contrato(models.Model):
     Termo legal e formal do estágio.
     Regras Críticas:
     1. A duração não pode exceder 24 meses (validado no Serializer), exceto para alunos PCD.
-    2. Possui um campo flag 'conflito_grade' preenchido automaticamente por um Signal 
+    2. Possui um campo flag 'conflito_grade' preenchido automaticamente por um Signal
        para alertar os avaliadores se o horário bate com as aulas do aluno.
     """
     arquivo = models.FileField(upload_to=upload_contrato_path, verbose_name="Arquivo", validators=[validar_pdf_e_tamanho_seguro])
     data_upload = models.DateField(verbose_name="Data de Upload", default=timezone.now)
     cnpj_empresa = models.CharField(max_length=14, verbose_name="CNPJ da empresa", null=True, blank=True)
     nome_empresa = models.CharField(max_length=255, verbose_name="Nome da empresa", null=True, blank=True)
-    data_inicio = models.DateField(verbose_name="Data de Início", null=True, blank=True)   
+    data_inicio = models.DateField(verbose_name="Data de Início", null=True, blank=True)
     data_termino = models.DateField(verbose_name="Data de Término", null=True, blank=True)
     apolice_seguro = models.CharField(max_length=100, verbose_name="Apólice de Seguro", null=True, blank=True)
     plano_atividade = models.BooleanField(default=False, verbose_name="Plano de Atividade", null=True, blank=True)
@@ -146,7 +147,7 @@ class Contrato(models.Model):
     class Meta:
         verbose_name = "Contrato"
         verbose_name_plural = "Contratos"
-    
+
     def __str__(self):
         return self.nome_contrato
 
@@ -166,7 +167,7 @@ class HistoricoAvaliacao(models.Model):
 
     class Meta:
         abstract = True
-        
+
 class HistoricoAvaliacaoRelatorio(HistoricoAvaliacao):
     """
     Auditoria inalterável da decisão do Coordenador sobre um relatório.
@@ -204,13 +205,13 @@ class Horarios(models.Model):
     class Meta:
         verbose_name = "Grade Horária"
         verbose_name_plural = "Grades Horárias"
-    
+
     def __str__(self):
         return f"{self.dia} - {self.turno}"
 
 
 # Sinais para regras de negócio automatizadas
-from django.db.models.signals import m2m_changed
+from django.db.models.signals import m2m_changed, post_delete
 from django.dispatch import receiver
 
 @receiver(m2m_changed, sender=Contrato.horarios_atividade.through)
@@ -224,16 +225,18 @@ def verificar_conflito_grade(sender, instance, action, **kwargs):
         aluno = instance.processoId.aluno
         horarios_contrato = instance.horarios_atividade.all()
         grade_aluno = aluno.grade.all()
-        
+
         conflito = False
         for horario in horarios_contrato:
             if horario in grade_aluno:
                 conflito = True
                 break
-        
+
         if instance.conflito_grade != conflito:
             instance.conflito_grade = conflito
             Contrato.objects.filter(id=instance.id).update(conflito_grade=conflito)
+            from .cache import invalidar_indicadores
+            invalidar_indicadores()
 
 
 class FeatureFlagManager(models.Manager):
@@ -284,10 +287,24 @@ class FeatureFlag(models.Model):
     def __str__(self) -> str:
         return f"{self.name} ({'Ativa' if self.is_enabled else 'Inativa'})"
 
+    CACHE_TIMEOUT = 86400  # 24 h: mesma validade usada na leitura (cache-aside)
+
+    @staticmethod
+    def chave_cache(nome: str) -> str:
+        return f"feature_flag:{nome}"
+
     def save(self, *args, **kwargs):
-        super().save(*args, **kwargs)
+        """Write-through: grava no banco e atualiza o cache na hora."""
         from django.core.cache import cache
-        cache.set(f"feature_flag:{self.name}", self.is_enabled, timeout=None)
+        nome_anterior = (
+            FeatureFlag.objects.filter(pk=self.pk).values_list('name', flat=True).first()
+            if self.pk else None
+        )
+        super().save(*args, **kwargs)
+        if nome_anterior and nome_anterior != self.name:
+            # Flag renomeada: o nome antigo não pode continuar valendo pelo cache.
+            cache.delete(self.chave_cache(nome_anterior))
+        cache.set(self.chave_cache(self.name), self.is_enabled, timeout=self.CACHE_TIMEOUT)
 
     @classmethod
     def is_active(cls, flag_name: str) -> bool:
@@ -299,15 +316,15 @@ class FeatureFlag(models.Model):
         4. Se não encontrar, retorna False.
         """
         from django.core.cache import cache
-        cache_key = f"feature_flag:{flag_name}"
+        cache_key = cls.chave_cache(flag_name)
         cached_val = cache.get(cache_key)
         if cached_val is not None:
             return bool(cached_val)
 
         try:
             flag = cls.objects.get(name=flag_name)
-            # Salva no Redis (Django Cache) por 24 horas (86400 segundos)
-            cache.set(cache_key, flag.is_enabled, timeout=86400)
+            # Salva no Redis (Django Cache) por 24 horas
+            cache.set(cache_key, flag.is_enabled, timeout=cls.CACHE_TIMEOUT)
             return flag.is_enabled
         except cls.DoesNotExist:
             return False
@@ -344,3 +361,65 @@ class EmailLog(models.Model):
 
     def __str__(self):
         return f"[{self.status}] {self.assunto} → {self.destinatario}"
+
+
+class RegistroAuditoria(models.Model):
+    """
+    Trilha de auditoria das operações relevantes (LGPD, art. 37: registro das
+    operações de tratamento de dados pessoais). Guarda quem fez o quê, quando e de onde.
+    Os registros não podem ser alterados nem apagados pela aplicação.
+    """
+
+    class Acao(models.TextChoices):
+        LOGIN = 'login', 'Login'
+        LOGIN_FALHOU = 'login_falhou', 'Tentativa de login sem sucesso'
+        LOGOUT = 'logout', 'Logout'
+        SENHA_DEFINIDA = 'senha_definida', 'Senha definida no primeiro acesso'
+        SENHA_RECUPERACAO_SOLICITADA = 'senha_recuperacao', 'Pedido de redefinição de senha'
+        SENHA_REDEFINIDA = 'senha_redefinida', 'Senha redefinida pelo link do e-mail'
+        TERMOS_ACEITOS = 'termos_aceitos', 'Aceite dos termos de uso e privacidade'
+        DADOS_EXPORTADOS = 'dados_exportados', 'Exportação dos próprios dados (LGPD)'
+        ALUNO_CRIADO = 'aluno_criado', 'Aluno cadastrado'
+        ALUNO_ALTERADO = 'aluno_alterado', 'Cadastro de aluno alterado'
+        PROCESSO_CRIADO = 'processo_criado', 'Processo iniciado'
+        PROCESSO_ALTERADO = 'processo_alterado', 'Processo alterado'
+        CONTRATO_ENVIADO = 'contrato_enviado', 'Contrato enviado'
+        CONTRATO_ALTERADO = 'contrato_alterado', 'Dados do contrato alterados'
+        CONTRATO_AVALIADO = 'contrato_avaliado', 'Contrato avaliado'
+        CONTRATO_BAIXADO = 'contrato_baixado', 'Contrato baixado'
+        RELATORIO_ENVIADO = 'relatorio_enviado', 'Relatório enviado'
+        RELATORIO_ALTERADO = 'relatorio_alterado', 'Relatório alterado'
+        RELATORIO_AVALIADO = 'relatorio_avaliado', 'Relatório avaliado'
+
+    usuario = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='registros_auditoria', verbose_name="Usuário",
+    )
+    acao = models.CharField(max_length=30, choices=Acao.choices, verbose_name="Ação", db_index=True)
+    recurso = models.CharField(max_length=40, blank=True, default="", verbose_name="Recurso")
+    recurso_id = models.CharField(max_length=40, blank=True, default="", verbose_name="ID do recurso")
+    detalhes = models.JSONField(default=dict, blank=True, verbose_name="Detalhes")
+    ip = models.GenericIPAddressField(null=True, blank=True, verbose_name="IP")
+    request_id = models.CharField(max_length=64, blank=True, default="", verbose_name="ID da requisição")
+    criado_em = models.DateTimeField(auto_now_add=True, verbose_name="Data", db_index=True)
+
+    class Meta:
+        verbose_name = "Registro de auditoria"
+        verbose_name_plural = "Registros de auditoria"
+        ordering = ['-criado_em']
+
+    def __str__(self):
+        return f"{self.criado_em:%d/%m/%Y %H:%M} · {self.get_acao_display()} · usuário {self.usuario_id or '-'}"
+
+    def delete(self, *args, **kwargs):
+        raise ProtectedError("Registros de auditoria não podem ser apagados.", set())
+
+
+@receiver(post_delete, sender=FeatureFlag)
+def limpar_cache_feature_flag(sender, instance, **kwargs):
+    """
+    Flag apagada (inclusive pela ação em lote do admin) sai do cache na hora;
+    sem isso ela continuaria valendo até o cache expirar.
+    """
+    from django.core.cache import cache
+    cache.delete(FeatureFlag.chave_cache(instance.name))

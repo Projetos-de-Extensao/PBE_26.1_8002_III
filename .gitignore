@@ -15,8 +15,8 @@ dist/
 downloads/
 eggs/
 .eggs/
-lib/
-lib64/
+/lib/
+/lib64/
 parts/
 sdist/
 var/
@@ -50,8 +50,6 @@ node_modules/
 # Banco de dados SQLite
 db.sqlite3
 db.sqlite3-journal
-**/migrations/*
-!**/migrations/__init__.py
 
 # Mídia e Arquivos Estáticos (gerados/enviados)
 media/
@@ -68,5 +66,5 @@ local_settings.py
 # Svgs PlantUml
 docs/assets/Diagramas/out/
 
-# Independent Frontends
-ibintern/
+db.sqlite3-wal
+db.sqlite3-shm

@@ -40,3 +40,22 @@ class IsSecretaria(BasePermission):
         if not hasattr(request, '_cached_is_secretaria'):
             request._cached_is_secretaria = hasattr(request.user, 'secretaria')
         return request._cached_is_secretaria
+
+
+# ── Acesso ao perfil do usuário autenticado ──────────────────────────────
+# Em produção `request.user` é um `Usuario` e o perfil é acessado pelo vínculo
+# multi-tabela (`user.secretaria`, `user.aluno`...). Se `request.user` já for a
+# própria subclasse, esse atributo colide com o related_name dos FKs de Processo
+# ("secretaria", "aluno") e devolveria um RelatedManager. Estas funções resolvem
+# os dois casos.
+
+def perfil_secretaria(user):
+    return user if isinstance(user, Secretaria) else user.secretaria
+
+
+def perfil_coordenador(user):
+    return user if isinstance(user, Coordenador) else user.coordenador
+
+
+def perfil_aluno(user):
+    return user if isinstance(user, Aluno) else user.aluno

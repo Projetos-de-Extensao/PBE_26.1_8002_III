@@ -7,7 +7,8 @@ on:
     branches: [main, develop]
 
 jobs:
-  test:
+  api:
+    name: API (Django)
     runs-on: ubuntu-latest
 
     steps:
@@ -17,17 +18,71 @@ jobs:
       - name: Instala Python e uv
         uses: astral-sh/setup-uv@v5
         with:
-          version: "latest"
+          version: "0.8.x"
           enable-cache: true
           python-version: "3.12"
 
       - name: Instala dependências do projeto
-        run: uv sync --frozen
+        run: uv sync --frozen --no-group docs
 
-      - name: Gera as migrações do banco
-        run: uv run python manage.py makemigrations
+      - name: Verifica se há migrations pendentes
+        env:
+          DEBUG: "True"
+        run: uv run python manage.py makemigrations --check --dry-run
+
+      - name: Verifica configuração de produção
+        env:
+          DEBUG: "False"
+          DJANGO_SECRET_KEY: ci-only-secret-key-with-enough-length-0123456789-abcdef
+        run: uv run python manage.py check --deploy --fail-level WARNING
 
       - name: Executa os testes com pytest
-        env:
-          GEMINI_API_KEY: "dummy-key-for-ci"
-        run: uv run pytest
+        run: uv run pytest
+
+  docker:
+    name: Docker (PostgreSQL + Redis + gunicorn) e teste de carga
+    runs-on: ubuntu-latest
+    needs: [api]
+
+    steps:
+      - name: Baixa o código
+        uses: actions/checkout@v4
+
+      - name: Sobe API, worker, PostgreSQL, Redis e RabbitMQ (configuração de produção)
+        run: docker compose -f docker-compose.yml -f docker-compose.carga.yml up -d --build web celery
+
+      - name: Aguarda a API ficar saudável
+        run: |
+          for i in $(seq 1 90); do
+            curl -sf http://localhost:8000/saude/ && exit 0
+            sleep 2
+          done
+          docker compose logs web; exit 1
+
+      - name: Migrations aplicadas num PostgreSQL limpo e sem pendências
+        run: |
+          docker compose exec -T web python manage.py showmigrations --plan | tee migrations.txt
+          ! grep -q "\[ \]" migrations.txt
+          docker compose exec -T -e DEBUG=True web python manage.py makemigrations --check --dry-run
+
+      - name: Teste de carga (50 usuários por 60 s)
+        run: python3 scripts/teste_carga.py --url http://localhost:8000 --usuarios 50 --duracao 60 --max-erros 1 --max-p95 1500
+
+      - name: Logs em caso de falha
+        if: failure()
+        run: docker compose logs --tail 200
+
+  # A regra de proteção da main exige um check chamado "test".
+  # Este job só passa quando todos os outros passaram.
+  # (Os testes do front, inclusive os de ponta a ponta, rodam no repositório do front.)
+  test:
+    name: test
+    runs-on: ubuntu-latest
+    needs: [api, docker]
+    if: always()
+    steps:
+      - name: Todos os jobs passaram?
+        run: |
+          echo "api=${{ needs.api.result }} docker=${{ needs.docker.result }}"
+          test "${{ needs.api.result }}" = "success"
+          test "${{ needs.docker.result }}" = "success"

@@ -3,7 +3,7 @@ from .models import (
     Aluno, Coordenador, Secretaria, Area, Curso,
     Processo, Contrato, Relatorio,
     HistoricoAvaliacaoRelatorio, HistoricoAvaliacaoContrato,
-    FeatureFlag, EmailLog
+    FeatureFlag, EmailLog, RegistroAuditoria
 )
 
 # Register your models here.
@@ -18,7 +18,15 @@ admin.site.register(HistoricoAvaliacaoRelatorio)
 admin.site.register(HistoricoAvaliacaoContrato)
 
 class AlunoAdmin(admin.ModelAdmin):
-    list_display = ('nome', 'matricula', 'cpf', 'is_ativo')
+    list_display = ('nome', 'matricula', 'cpf_mascarado', 'curso', 'periodo', 'is_ativo')
+    list_filter = ('is_ativo', 'curso', 'unidade', 'periodo')
+    search_fields = ('nome', 'matricula')
+    exclude = ('password',)
+
+    @admin.display(description="CPF")
+    def cpf_mascarado(self, obj):
+        # LGPD: a listagem não precisa exibir o CPF completo.
+        return f"***.***.{obj.cpf[-5:]}" if obj.cpf else ""
 
 admin.site.register(Aluno, AlunoAdmin)
 
@@ -54,3 +62,24 @@ class EmailLogAdmin(admin.ModelAdmin):
 
 
 admin.site.register(EmailLog, EmailLogAdmin)
+
+
+class RegistroAuditoriaAdmin(admin.ModelAdmin):
+    """Trilha de auditoria: somente leitura."""
+    list_display = ['criado_em', 'acao', 'usuario', 'recurso', 'recurso_id', 'ip']
+    list_filter = ['acao', 'criado_em']
+    search_fields = ['usuario__matricula', 'recurso_id', 'request_id']
+    readonly_fields = [f.name for f in RegistroAuditoria._meta.fields]
+    date_hierarchy = 'criado_em'
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+admin.site.register(RegistroAuditoria, RegistroAuditoriaAdmin)

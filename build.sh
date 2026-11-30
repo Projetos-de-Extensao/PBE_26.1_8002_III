@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
-# exit on error
+# Build da API no Render.
+# Start command sugerido: gunicorn setup.wsgi:application --bind 0.0.0.0:$PORT
 set -o errexit
 
 echo "Installing uv..."
 pip install uv
 
 echo "Installing dependencies..."
-uv sync --frozen --no-dev
+uv sync --frozen --no-default-groups --no-install-project
 
 echo "Running migrations..."
-python manage.py migrate
+uv run --no-sync python manage.py migrate --noinput
 
 echo "Collecting static files..."
-python manage.py collectstatic --noinput
+uv run --no-sync python manage.py collectstatic --noinput
 
 echo "Build process completed successfully!"
