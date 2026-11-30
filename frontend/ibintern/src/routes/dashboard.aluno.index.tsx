@@ -488,6 +488,16 @@ function ProcessoCard({
       </div>
 
       {/* Roadmap */}
+      <p className="px-6 pt-3 text-xs text-muted-foreground sm:hidden">
+        Etapa atual:{" "}
+        <span className="font-medium text-foreground">
+          {isReprovado
+            ? processo.status === "reprovado"
+              ? "Reprovado"
+              : "Cancelado"
+            : (ROADMAP_STEPS[roadmapIdx]?.label ?? "—")}
+        </span>
+      </p>
       <div className="px-6 py-4 border-b bg-card-alt/30 overflow-x-auto">
         <div className="flex min-w-[560px] items-center gap-1">
           {ROADMAP_STEPS.map((step, idx) => {
@@ -571,18 +581,19 @@ function ProcessoCard({
               Contratos
             </h4>
             <div className="space-y-2">
-              {detalhe.contrato.map((c) => (
+              {detalhe.contrato.map((c, i) => (
                 <Link
                   key={c.id}
                   to="/dashboard/aluno/contrato/$processoId"
                   params={{ processoId: String(processo.id) }}
+                  search={{ contrato: c.id }}
                   className="flex items-center justify-between p-3 rounded-lg border hover:border-primary/40 hover:bg-muted/40 transition-colors"
                 >
                   <div className="flex items-center gap-3">
                     <FileText className="h-4 w-4 text-primary/60" />
                     <div>
                       <p className="text-sm font-medium">
-                        {c.nome_empresa ?? processo.nome_empresa}
+                        Versão {i + 1} · {c.nome_empresa ?? processo.nome_empresa}
                       </p>
                       <p className="text-xs text-muted-foreground">{c.data_upload}</p>
                     </div>
@@ -608,7 +619,7 @@ function ProcessoCard({
                 <Link
                   key={r.id}
                   to="/dashboard/aluno/relatorio/$processoId/$relatorioId"
-                  params={{ processoId: String(processo.id), relatorioId: String(idx) }}
+                  params={{ processoId: String(processo.id), relatorioId: String(r.id) }}
                   className="flex items-center justify-between p-3 rounded-lg border hover:border-primary/40 hover:bg-muted/40 transition-colors"
                 >
                   <div className="flex items-center gap-3">

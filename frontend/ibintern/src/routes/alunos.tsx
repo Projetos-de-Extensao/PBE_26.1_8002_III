@@ -25,6 +25,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Plus, Search, UserPlus, MoreVertical, Eye, FileText, Loader2 } from "lucide-react";
+import { StatusBadge } from "@/components/app-shell";
 import { toast } from "sonner";
 import { alunos as alunosApi, processos as processosApi } from "@/lib/api/endpoints";
 import type { Aluno, NestedProcesso } from "@/lib/api/types";
@@ -34,7 +35,7 @@ import { RoadmapTimeline, type EvaluationItem } from "@/components/roadmap-timel
 export const Route = createFileRoute("/alunos")({
   head: () => ({
     meta: [
-      { title: "Gestão de Alunos — Ibmec Estágios" },
+      { title: "Alunos — Ibmec Estágios" },
       {
         name: "description",
         content: "Cadastre e gerencie alunos elegíveis para iniciar processos de estágio.",
@@ -72,6 +73,30 @@ const schema = z.object({
 });
 type FormData = z.infer<typeof schema>;
 
+/** Situação do estágio do aluno, pelo processo mais recente. */
+function situacaoDoAluno(aluno: Aluno): string {
+  const processos = aluno.processos ?? [];
+  if (processos.length === 0) return "sem_processo";
+  return [...processos].sort((x, y) => y.id - x.id)[0].status;
+}
+
+const FILTROS_SITUACAO: { id: string; label: string }[] = [
+  { id: "todos", label: "Todos" },
+  { id: "sem_processo", label: "Sem processo" },
+  { id: "aberto", label: "Aberto" },
+  { id: "em_andamento", label: "Em andamento" },
+  { id: "reprovado", label: "Reprovado" },
+  { id: "concluido", label: "Concluído" },
+];
+
+function SituacaoEstagio({ aluno }: { aluno: Aluno }) {
+  const situacao = situacaoDoAluno(aluno);
+  if (situacao === "sem_processo") {
+    return <span className="text-xs text-muted-foreground">Sem processo</span>;
+  }
+  return <StatusBadge status={situacao} />;
+}
+
 function AlunosPage() {
   const user = useAppStore((s) => s.user);
   const queryClient = useQueryClient();
@@ -99,6 +124,7 @@ function AlunosPage() {
 
   const [open, setOpen] = useState(false);
   const [busca, setBusca] = useState("");
+  const [filtroSituacao, setFiltroSituacao] = useState("todos");
 
   const [detalhesAluno, setDetalhesAluno] = useState<Aluno | null>(null);
   const [processosAluno, setProcessosAluno] = useState<NestedProcesso[]>([]);
@@ -207,11 +233,18 @@ function AlunosPage() {
     },
   });
 
+  const contagemSituacao = alunosList.reduce<Record<string, number>>((acc, a) => {
+    const chave = situacaoDoAluno(a);
+    acc[chave] = (acc[chave] ?? 0) + 1;
+    return acc;
+  }, {});
+
   const filtrados = alunosList.filter(
     (a) =>
-      busca === "" ||
-      a.nome.toLowerCase().includes(busca.toLowerCase()) ||
-      a.matricula.includes(busca),
+      (filtroSituacao === "todos" || situacaoDoAluno(a) === filtroSituacao) &&
+      (busca === "" ||
+        a.nome.toLowerCase().includes(busca.toLowerCase()) ||
+        a.matricula.includes(busca)),
   );
 
   function onSubmit(data: FormData) {
@@ -286,15 +319,48 @@ function AlunosPage() {
         />
 
         <Card className="overflow-hidden">
-          <div className="p-4 border-b">
+          <div className="p-4 border-b space-y-3">
             <div className="relative max-w-md">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
               <Input
-                placeholder="Buscar por nome ou matrícula..."
+                placeholder="Buscar por nome ou matrícula"
+                aria-label="Buscar por nome ou matrícula"
                 value={busca}
                 onChange={(e) => setBusca(e.target.value)}
                 className="pl-9"
               />
+            </div>
+            <div
+              role="tablist"
+              aria-label="Filtrar por situação do estágio"
+              className="flex flex-wrap gap-2"
+            >
+              {FILTROS_SITUACAO.map((f) => {
+                const ativo = filtroSituacao === f.id;
+                const total = f.id === "todos" ? alunosList.length : (contagemSituacao[f.id] ?? 0);
+                return (
+                  <button
+                    key={f.id}
+                    role="tab"
+                    aria-selected={ativo}
+                    onClick={() => setFiltroSituacao(f.id)}
+                    className={`inline-flex items-center gap-1.5 text-xs rounded-md border px-3 py-1.5 transition-colors ${
+                      ativo
+                        ? "bg-primary text-primary-foreground border-primary"
+                        : "bg-card text-foreground/80 hover:bg-muted"
+                    }`}
+                  >
+                    {f.label}
+                    <span
+                      className={`rounded px-1.5 text-[11px] tabular-nums ${
+                        ativo ? "bg-primary-foreground/15" : "bg-muted text-muted-foreground"
+                      }`}
+                    >
+                      {total}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
@@ -315,21 +381,39 @@ function AlunosPage() {
               <table className="w-full text-sm">
                 <thead className="bg-muted/50 text-left">
                   <tr>
-                    <th className="px-4 py-3 font-medium">Nome</th>
-                    <th className="px-4 py-3 font-medium">Matrícula</th>
-                    <th className="px-4 py-3 font-medium">E-mail</th>
-                    <th className="px-4 py-3 font-medium">Processos</th>
-                    <th className="px-4 py-3 font-medium w-12"></th>
+                    <th className="px-4 py-3 font-medium">Aluno</th>
+                    <th className="px-4 py-3 font-medium hidden md:table-cell">Curso</th>
+                    <th className="px-4 py-3 font-medium hidden sm:table-cell">Período</th>
+                    <th className="px-4 py-3 font-medium">Estágio</th>
+                    <th className="px-4 py-3 font-medium w-12">
+                      <span className="sr-only">Ações</span>
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
                   {filtrados.map((a) => (
                     <tr key={a.matricula} className="border-t hover:bg-muted/30 transition-colors">
-                      <td className="px-4 py-3 font-medium">{a.nome}</td>
-                      <td className="px-4 py-3 text-muted-foreground">{a.matricula}</td>
-                      <td className="px-4 py-3 text-muted-foreground">{a.email}</td>
-                      <td className="px-4 py-3 text-muted-foreground">
-                        {a.processos?.length ?? 0}
+                      <td className="px-4 py-3">
+                        <p className="font-medium">
+                          {a.nome}
+                          {!a.is_ativo && (
+                            <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-[11px] font-normal text-muted-foreground">
+                              inativo
+                            </span>
+                          )}
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          {a.matricula} · {a.email}
+                        </p>
+                      </td>
+                      <td className="px-4 py-3 text-muted-foreground hidden md:table-cell">
+                        {a.curso_nome ?? "—"}
+                      </td>
+                      <td className="px-4 py-3 text-muted-foreground hidden sm:table-cell">
+                        {a.periodo}º
+                      </td>
+                      <td className="px-4 py-3">
+                        <SituacaoEstagio aluno={a} />
                       </td>
                       <td className="px-4 py-3 text-right">
                         <DropdownMenu>

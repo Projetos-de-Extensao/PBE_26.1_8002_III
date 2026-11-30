@@ -21,14 +21,14 @@ function RelatorioDetalhe() {
   const { processoId, relatorioId } = Route.useParams();
   const navigate = useNavigate();
   const pid = Number(processoId);
-  const ridx = Number(relatorioId); // index in the relatorio array
 
   const { data: processo, isLoading } = useQuery({
     queryKey: ["processos", "detalhe", pid],
     queryFn: () => processosApi.detalhe(pid),
   });
 
-  const relatorio = processo?.relatorio?.[ridx];
+  // O parâmetro é o id do relatório (não a posição na lista), então o link continua válido.
+  const relatorio = processo?.relatorio?.find((r) => String(r.id) === relatorioId);
 
   if (isLoading) {
     return (

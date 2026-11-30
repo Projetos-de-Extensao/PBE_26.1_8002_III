@@ -64,6 +64,7 @@ export interface Aluno {
   unidade: Unidade;
   periodo: number;
   curso: number;
+  curso_nome?: string;
   aceite_lgpd: boolean;
   processos: NestedProcesso[];
 }

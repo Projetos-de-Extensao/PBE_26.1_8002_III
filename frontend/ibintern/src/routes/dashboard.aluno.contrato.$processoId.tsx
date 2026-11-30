@@ -21,6 +21,10 @@ import { toast } from "sonner";
 import { RoadmapTimeline, type EvaluationItem } from "@/components/roadmap-timeline";
 
 export const Route = createFileRoute("/dashboard/aluno/contrato/$processoId")({
+  validateSearch: (search: Record<string, unknown>): { contrato?: number } => {
+    const id = Number(search.contrato);
+    return Number.isInteger(id) && id > 0 ? { contrato: id } : {};
+  },
   head: () => ({
     meta: [
       { title: "Contrato — Ibmec Estágios" },
@@ -32,6 +36,7 @@ export const Route = createFileRoute("/dashboard/aluno/contrato/$processoId")({
 
 function ContratoDetalhe() {
   const { processoId } = Route.useParams();
+  const { contrato: contratoId } = Route.useSearch();
   const navigate = useNavigate();
   const pid = Number(processoId);
 
@@ -40,10 +45,11 @@ function ContratoDetalhe() {
     queryFn: () => processosApi.detalhe(pid),
   });
 
+  // Abre a versão pedida no link (?contrato=<id>); sem ela, mostra a mais recente.
+  const contratos = processo?.contrato ?? [];
   const contratoAtivo =
-    processo?.contrato && processo.contrato.length > 0
-      ? processo.contrato[processo.contrato.length - 1]
-      : undefined;
+    (contratoId ? contratos.find((c) => c.id === contratoId) : undefined) ??
+    (contratos.length > 0 ? contratos[contratos.length - 1] : undefined);
 
   // Download URL for the latest contrato — now we have the ID
   const { data: downloadUrl } = useQuery({

@@ -89,10 +89,11 @@ class AlunoSerializer(serializers.ModelSerializer):
     """
     senha = serializers.CharField(write_only=True, required=False)
     processos = NestedProcessoSerializer(source="aluno", many=True, read_only=True)
+    curso_nome = serializers.CharField(source='curso.nome', read_only=True)
 
     class Meta:
         model = Aluno
-        fields = ['nome', 'email', 'matricula', 'senha', 'cpf', 'is_ativo', 'unidade', 'periodo', 'curso', 'processos', 'aceite_lgpd']
+        fields = ['nome', 'email', 'matricula', 'senha', 'cpf', 'is_ativo', 'unidade', 'periodo', 'curso', 'curso_nome', 'processos', 'aceite_lgpd']
         read_only_fields = ['id']
         extra_kwargs = {
             'senha': {'write_only': True},
