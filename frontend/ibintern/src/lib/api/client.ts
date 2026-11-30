@@ -139,9 +139,16 @@ async function tratarResposta<T>(response: Response): Promise<T> {
     } catch {
       /* corpo não-JSON */
     }
+    let message = mensagemDeErro(body, response.status);
+    // Em erro interno, mostra o código da requisição para o suporte localizar no log.
+    const requestId =
+      (typeof body.request_id === "string" && body.request_id) ||
+      response.headers.get("X-Request-ID");
+    if (response.status >= 500 && requestId)
+      message = `${message} (código: ${requestId.slice(0, 8)})`;
     throw new ApiRequestError({
       status: response.status,
-      message: mensagemDeErro(body, response.status),
+      message,
       // `code` identifica fluxos especiais (ex.: "primeiro_acesso", "account_locked").
       detail: typeof body.code === "string" ? body.code : JSON.stringify(body),
     });

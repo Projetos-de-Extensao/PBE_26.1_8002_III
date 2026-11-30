@@ -222,13 +222,13 @@ function AlunosPage() {
     <AppShell roles={["secretaria", "coordenador"]}>
       <div className="px-6 lg:px-10 py-8 max-w-6xl mx-auto">
         <PageHeader
-          title="Gestão de Alunos"
-          description="Alunos cadastrados podem iniciar processos de estágio na plataforma."
+          title="Alunos"
+          description="Cadastre alunos e consulte a situação do estágio de cada um. O aluno cadastrado recebe uma senha temporária e cria a própria senha no primeiro acesso."
           action={
             <Dialog open={open} onOpenChange={setOpen}>
               <DialogTrigger asChild>
                 <Button className="gap-2">
-                  <Plus className="h-4 w-4" /> Novo Aluno
+                  <Plus className="h-4 w-4" /> Cadastrar aluno
                 </Button>
               </DialogTrigger>
               <DialogContent>

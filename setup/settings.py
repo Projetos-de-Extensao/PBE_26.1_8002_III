@@ -232,6 +232,8 @@ CORS_ALLOWED_ORIGINS = [
     ).split(',')
     if o.strip()
 ]
+# O front lê o X-Request-ID para mostrar o código do erro ao usuário.
+CORS_EXPOSE_HEADERS = ['X-Request-ID', 'Content-Disposition']
 CSRF_TRUSTED_ORIGINS = [
     o.strip() for o in os.environ.get('CSRF_TRUSTED_ORIGINS', '').split(',') if o.strip()
 ]

@@ -74,6 +74,10 @@ export interface UserMe {
   email: string;
   matricula: string;
   role: "ALUNO" | "SECRETARIA" | "COORDENADOR";
+  /** true quando o usuário aceitou a versão vigente dos termos (LGPD). */
+  aceite_lgpd: boolean;
+  aceite_lgpd_em: string | null;
+  versao_termos: string;
 }
 
 export interface NestedAluno {
@@ -147,8 +151,11 @@ export interface Processo {
   aluno_nome?: string;
   curso?: string;
   criado_em?: string;
+  secretaria_nome?: string;
+  coordenacao_nome?: string;
   /** Último contrato enviado (ou null). */
   contrato?: NestedContrato | null;
+  relatorios?: NestedRelatorio[];
 }
 
 // ProcessoDetailSerializer output (detail view)

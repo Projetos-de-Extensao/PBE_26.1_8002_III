@@ -10,6 +10,8 @@ export interface AuthUser {
   nome: string;
   email: string;
   role: Role;
+  /** Aceitou a versão vigente dos termos de uso e privacidade. */
+  aceiteTermos: boolean;
 }
 
 /** Página inicial de cada perfil. */
@@ -77,6 +79,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
           nome: me.nome,
           email: me.email,
           role,
+          aceiteTermos: me.aceite_lgpd,
         },
       });
     } catch {

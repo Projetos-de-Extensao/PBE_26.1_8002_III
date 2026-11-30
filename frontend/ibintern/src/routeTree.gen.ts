@@ -9,6 +9,7 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
+import { Route as PrivacidadeRouteImport } from './routes/privacidade'
 import { Route as PerfilRouteImport } from './routes/perfil'
 import { Route as HistoricoRouteImport } from './routes/historico'
 import { Route as DashboardsRouteImport } from './routes/dashboards'
@@ -21,6 +22,11 @@ import { Route as DashboardAlunoIndexRouteImport } from './routes/dashboard.alun
 import { Route as DashboardAlunoContratoProcessoIdRouteImport } from './routes/dashboard.aluno.contrato.$processoId'
 import { Route as DashboardAlunoRelatorioProcessoIdRelatorioIdRouteImport } from './routes/dashboard.aluno.relatorio.$processoId.$relatorioId'
 
+const PrivacidadeRoute = PrivacidadeRouteImport.update({
+  id: '/privacidade',
+  path: '/privacidade',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const PerfilRoute = PerfilRouteImport.update({
   id: '/perfil',
   path: '/perfil',
@@ -85,6 +91,7 @@ export interface FileRoutesByFullPath {
   '/dashboards': typeof DashboardsRoute
   '/historico': typeof HistoricoRoute
   '/perfil': typeof PerfilRoute
+  '/privacidade': typeof PrivacidadeRoute
   '/dashboard/aluno': typeof DashboardAlunoRouteWithChildren
   '/inbox/avaliador': typeof InboxAvaliadorRoute
   '/inbox/coordenador': typeof InboxCoordenadorRoute
@@ -98,6 +105,7 @@ export interface FileRoutesByTo {
   '/dashboards': typeof DashboardsRoute
   '/historico': typeof HistoricoRoute
   '/perfil': typeof PerfilRoute
+  '/privacidade': typeof PrivacidadeRoute
   '/inbox/avaliador': typeof InboxAvaliadorRoute
   '/inbox/coordenador': typeof InboxCoordenadorRoute
   '/dashboard/aluno': typeof DashboardAlunoIndexRoute
@@ -111,6 +119,7 @@ export interface FileRoutesById {
   '/dashboards': typeof DashboardsRoute
   '/historico': typeof HistoricoRoute
   '/perfil': typeof PerfilRoute
+  '/privacidade': typeof PrivacidadeRoute
   '/dashboard/aluno': typeof DashboardAlunoRouteWithChildren
   '/inbox/avaliador': typeof InboxAvaliadorRoute
   '/inbox/coordenador': typeof InboxCoordenadorRoute
@@ -126,6 +135,7 @@ export interface FileRouteTypes {
     | '/dashboards'
     | '/historico'
     | '/perfil'
+    | '/privacidade'
     | '/dashboard/aluno'
     | '/inbox/avaliador'
     | '/inbox/coordenador'
@@ -139,6 +149,7 @@ export interface FileRouteTypes {
     | '/dashboards'
     | '/historico'
     | '/perfil'
+    | '/privacidade'
     | '/inbox/avaliador'
     | '/inbox/coordenador'
     | '/dashboard/aluno'
@@ -151,6 +162,7 @@ export interface FileRouteTypes {
     | '/dashboards'
     | '/historico'
     | '/perfil'
+    | '/privacidade'
     | '/dashboard/aluno'
     | '/inbox/avaliador'
     | '/inbox/coordenador'
@@ -165,6 +177,7 @@ export interface RootRouteChildren {
   DashboardsRoute: typeof DashboardsRoute
   HistoricoRoute: typeof HistoricoRoute
   PerfilRoute: typeof PerfilRoute
+  PrivacidadeRoute: typeof PrivacidadeRoute
   DashboardAlunoRoute: typeof DashboardAlunoRouteWithChildren
   InboxAvaliadorRoute: typeof InboxAvaliadorRoute
   InboxCoordenadorRoute: typeof InboxCoordenadorRoute
@@ -172,6 +185,13 @@ export interface RootRouteChildren {
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
+    '/privacidade': {
+      id: '/privacidade'
+      path: '/privacidade'
+      fullPath: '/privacidade'
+      preLoaderRoute: typeof PrivacidadeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/perfil': {
       id: '/perfil'
       path: '/perfil'
@@ -275,6 +295,7 @@ const rootRouteChildren: RootRouteChildren = {
   DashboardsRoute: DashboardsRoute,
   HistoricoRoute: HistoricoRoute,
   PerfilRoute: PerfilRoute,
+  PrivacidadeRoute: PrivacidadeRoute,
   DashboardAlunoRoute: DashboardAlunoRouteWithChildren,
   InboxAvaliadorRoute: InboxAvaliadorRoute,
   InboxCoordenadorRoute: InboxCoordenadorRoute,

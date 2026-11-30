@@ -66,6 +66,7 @@ A **Secretaria** vê todos os alunos; o **Coordenador** vê apenas os alunos dos
 |--------|------------|
 | API | Python 3.12, Django 6, Django REST Framework, SimpleJWT, drf-spectacular (Swagger) |
 | Tarefas assíncronas | Celery + RabbitMQ |
+| Cache | Redis |
 | Banco de dados | PostgreSQL (Supabase em produção; container local no Docker; SQLite sem configuração) |
 | IA | Google Gemini |
 | Front-end | React 19, TanStack Start/Router/Query, Tailwind CSS, shadcn/ui, Recharts |
@@ -164,9 +165,21 @@ uv run mkdocs serve
 
 ---
 
+## 🔎 Logs, cache e LGPD
+
+- **Logs:** uma linha por requisição (JSON em produção) com `request_id`, usuário, rota, status e tempo. CPF, e-mail e tokens são mascarados. O código da requisição aparece para o usuário em caso de erro.
+- **Auditoria:** login, envios, avaliações, downloads e exportações ficam registrados no banco (Django Admin → Registros de auditoria).
+- **Cache:** Redis (`REDIS_URL`) para os indicadores do dashboard, o limite de requisições e as feature flags; o cache é invalidado a cada alteração nos dados.
+- **LGPD:** aceite dos termos com data e versão, página `/privacidade`, exportação dos dados do titular em *Meu perfil*, e CPF/e-mail removidos antes do envio ao Gemini.
+
+Detalhes e pendências que dependem da instituição: [docs/Transicao/operacao_lgpd.md](docs/Transicao/operacao_lgpd.md).
+
+---
+
 ## ☁️ Deploy
 
 - **API (Render):** build command `./build.sh`; start command `gunicorn setup.wsgi:application --bind 0.0.0.0:$PORT`.
   Variáveis obrigatórias: `DJANGO_SECRET_KEY`, `DEBUG=False`, `ALLOWED_HOSTS`, `DATABASE_URL`, `CORS_ALLOWED_ORIGINS` (URL do front) e `GEMINI_API_KEY`.
+  Recomendadas para pico de acesso: `REDIS_URL` e `WEB_CONCURRENCY`; com o pooler do Supabase (porta 6543), `DB_TRANSACTION_POOLER=True`.
 - **Imagem Docker da API:** o `Dockerfile` roda `migrate` e `gunicorn` (com arquivos estáticos servidos pelo WhiteNoise).
 - **Front-end:** defina `VITE_API_BASE_URL` com a URL pública da API antes do build.

@@ -44,7 +44,7 @@ import type { ContagemStatus, DashboardIndicadores } from "@/lib/api/types";
 export const Route = createFileRoute("/dashboards")({
   head: () => ({
     meta: [
-      { title: "Dashboards — Ibmec Estágios" },
+      { title: "Indicadores — Ibmec Estágios" },
       {
         name: "description",
         content: "Indicadores de alunos, processos, contratos e relatórios de estágio.",
@@ -120,7 +120,7 @@ function DashboardsPage() {
     <AppShell roles={["secretaria", "coordenador"]}>
       <div className="px-4 sm:px-6 lg:px-10 py-8 max-w-6xl mx-auto">
         <PageHeader
-          title="Dashboards"
+          title="Indicadores"
           description={descricao}
           action={
             <div className="flex items-center gap-2">

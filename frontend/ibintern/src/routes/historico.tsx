@@ -14,6 +14,9 @@ import {
 import { CheckCircle, XCircle, FileText, FileCheck, Loader2, ClipboardList } from "lucide-react";
 
 export const Route = createFileRoute("/historico")({
+  head: () => ({
+    meta: [{ title: "Minhas avaliações — Ibmec Estágios" }],
+  }),
   component: HistoricoPage,
 });
 
@@ -34,7 +37,7 @@ function HistoricoPage() {
     <AppShell roles={["secretaria", "coordenador"]}>
       <div className="p-6 md:p-8 max-w-4xl mx-auto">
         <PageHeader
-          title="Meu Histórico"
+          title="Minhas avaliações"
           description="Registro de todas as avaliações que você realizou."
         />
 

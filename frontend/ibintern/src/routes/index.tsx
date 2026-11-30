@@ -1,4 +1,4 @@
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { GraduationCap, User, Lock, Loader2 } from "lucide-react";
 import { useAppStore } from "@/store/app-store";
@@ -74,7 +74,14 @@ function LoginPage() {
     }
 
     setAuth(
-      { id: me.id, username: me.matricula, nome: me.nome, email: me.email, role: role as Role },
+      {
+        id: me.id,
+        username: me.matricula,
+        nome: me.nome,
+        email: me.email,
+        role: role as Role,
+        aceiteTermos: me.aceite_lgpd,
+      },
       res.access,
       res.refresh,
     );
@@ -149,39 +156,57 @@ function LoginPage() {
   }
 
   return (
-    <div className="min-h-screen grid lg:grid-cols-2 bg-background">
-      <div
-        className="hidden lg:flex flex-col justify-between p-12 text-primary-foreground"
-        style={{ background: "var(--gradient-primary)" }}
-      >
-        <div className="flex items-center gap-3">
-          <img
-            src="/logo.png"
-            alt="IbIntern Logo"
-            className="h-20 object-contain brightness-0 invert"
-          />
-        </div>
+    <div className="min-h-screen grid lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] bg-background">
+      <aside className="hidden lg:flex flex-col justify-between bg-primary p-12 text-primary-foreground">
+        <img
+          src="/logo.png"
+          alt="IbIntern"
+          className="h-12 w-fit object-contain brightness-0 invert"
+        />
 
-        <div className="max-w-md">
-          <h1 className="font-display text-4xl font-semibold leading-tight mb-4">
-            Da entrega manual à validação em poucos cliques.
-          </h1>
-          <p className="text-base opacity-85 leading-relaxed">
-            Envie contratos, acompanhe o status em tempo real e elimine a ansiedade do processo de
-            estágio. Tudo em conformidade com a Lei 11.788/08.
+        <div className="max-w-sm">
+          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-brand-gold">
+            Estágio obrigatório
           </p>
+          <h1 className="mt-3 font-display text-3xl font-semibold leading-snug">
+            Documentação de estágio do Ibmec
+          </h1>
+          <ol className="mt-8 space-y-5">
+            {[
+              ["Inicie o processo", "Informe a empresa onde você vai estagiar."],
+              ["Envie o contrato (TCE)", "Em PDF, assinado por você e pela empresa."],
+              ["Envie o relatório", "Depois que o contrato for aprovado pela Secretaria."],
+            ].map(([titulo, texto], i) => (
+              <li key={titulo} className="flex gap-4">
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-brand-gold/70 text-xs font-semibold text-brand-gold">
+                  {i + 1}
+                </span>
+                <div>
+                  <p className="font-medium">{titulo}</p>
+                  <p className="text-sm text-primary-foreground/70">{texto}</p>
+                </div>
+              </li>
+            ))}
+          </ol>
         </div>
 
-        <p className="text-xs opacity-60">© Ibmec · Secretaria Acadêmica</p>
-      </div>
+        <p className="text-xs text-primary-foreground/60">
+          Ibmec · Secretaria Acadêmica ·{" "}
+          <Link to="/privacidade" className="underline hover:text-primary-foreground">
+            Privacidade
+          </Link>
+        </p>
+      </aside>
 
       <div className="flex items-center justify-center p-6 sm:p-12">
-        <div className="w-full max-w-md">
+        <div className="w-full max-w-sm">
+          <img src="/logo.png" alt="IbIntern" className="mb-10 h-9 object-contain lg:hidden" />
           {!showPrimeiroAcesso ? (
             <>
-              <h2 className="font-display text-2xl font-semibold mb-2">Bem-vindo de volta</h2>
+              <h2 className="font-display text-2xl font-semibold text-primary mb-2">Entrar</h2>
               <p className="text-sm text-muted-foreground mb-8">
-                Entre com sua matrícula e senha para acessar a plataforma.
+                Use sua matrícula e senha. No primeiro acesso, use a senha temporária enviada pela
+                Secretaria: o sistema vai pedir que você crie uma nova.
               </p>
 
               <form onSubmit={handleLogin} className="space-y-4">
@@ -274,9 +299,12 @@ function LoginPage() {
             </>
           ) : (
             <>
-              <h2 className="font-display text-2xl font-semibold mb-2">Primeiro acesso</h2>
+              <h2 className="font-display text-2xl font-semibold text-primary mb-2">
+                Crie sua senha
+              </h2>
               <p className="text-sm text-muted-foreground mb-8">
-                Defina uma nova senha para sua conta. A senha atual é temporária.
+                Este é o seu primeiro acesso. Crie uma senha pessoal com pelo menos 8 caracteres,
+                misturando letras e números. Evite senhas óbvias, como datas ou a matrícula.
               </p>
 
               <form onSubmit={handlePrimeiroAcesso} className="space-y-4">
@@ -314,7 +342,7 @@ function LoginPage() {
 
                 <Button type="submit" className="w-full gap-2" disabled={loading}>
                   {loading && <Loader2 className="h-4 w-4 animate-spin" />}
-                  Redefinir Senha
+                  Salvar senha
                 </Button>
 
                 <Button

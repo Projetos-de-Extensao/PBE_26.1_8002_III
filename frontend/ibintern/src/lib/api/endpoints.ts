@@ -42,6 +42,16 @@ export const auth = {
     }),
 
   me: () => apiFetch<UserMe>("/auth/me/"),
+
+  /** Registra o aceite dos termos de uso e da política de privacidade vigentes. */
+  aceitarTermos: () =>
+    apiFetch<{ detail: string }>("/auth/aceite-termos/", {
+      method: "POST",
+      body: { aceito: true },
+    }),
+
+  /** Exportação dos dados pessoais do usuário logado (LGPD, art. 18). */
+  meusDados: () => apiFetch<Record<string, unknown>>("/auth/meus-dados/"),
 };
 
 // ── Alunos ───────────────────────────────────────────────────────────

@@ -137,6 +137,8 @@ class ProcessoSerializer(serializers.ModelSerializer):
 
     aluno_id = serializers.CharField(source='aluno.id', read_only=True)
     aluno_nome = serializers.CharField(source='aluno.nome', read_only=True)
+    secretaria_nome = serializers.CharField(source='secretaria.nome', read_only=True)
+    coordenacao_nome = serializers.CharField(source='coordenacao.nome', read_only=True)
     matricula = serializers.CharField(source='aluno.matricula', read_only=True)
     curso = serializers.CharField(source='aluno.curso.nome', read_only=True)
     empresa = serializers.CharField(source='nome_empresa', read_only=True)
@@ -150,7 +152,7 @@ class ProcessoSerializer(serializers.ModelSerializer):
         fields = [
             "id", "nome_empresa", "empresa", "status", "matricula_aluno",
             "matricula_secretaria", "matricula_coordenacao", "aluno_id",
-            "aluno_nome", "matricula", "curso", "criado_em", "contrato",
+            "aluno_nome", "secretaria_nome", "coordenacao_nome", "matricula", "curso", "criado_em", "contrato",
             "relatorios", "historico"
         ]
         read_only_fields = ["id", "criado_em"]

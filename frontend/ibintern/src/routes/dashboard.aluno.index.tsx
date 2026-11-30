@@ -26,6 +26,7 @@ import {
   Clock,
   XCircle,
   ChevronRight,
+  AlertCircle,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -38,7 +39,7 @@ import {
   STATUS_CONTRATO_LABEL,
   STATUS_RELATORIO_LABEL,
 } from "@/lib/api/types";
-import type { Processo, ProcessoDetail } from "@/lib/api/types";
+import type { Processo, ProcessoDetail, NestedContrato, NestedRelatorio } from "@/lib/api/types";
 import { RoadmapTimeline, type EvaluationItem } from "@/components/roadmap-timeline";
 
 export const Route = createFileRoute("/dashboard/aluno/")({
@@ -289,6 +290,151 @@ function DashboardAluno() {
 }
 
 /* ── Processo Card with Detail + Roadmap ─────────────────────── */
+function formatarData(valor: string): string {
+  const data = new Date(valor.length === 10 ? `${valor}T00:00:00` : valor);
+  return Number.isNaN(data.getTime()) ? valor : data.toLocaleDateString("pt-BR");
+}
+
+type Tom = "acao" | "aguardando" | "problema" | "concluido";
+
+interface Passo {
+  tom: Tom;
+  titulo: string;
+  texto: string;
+  motivo?: string;
+  acao?: "contrato" | "relatorio";
+}
+
+function ultimaJustificativa(
+  doc: { historico?: { justificativa?: string; observacoes?: string }[] } | null,
+) {
+  const historico = doc?.historico ?? [];
+  const ultimo = historico[historico.length - 1];
+  return ultimo?.justificativa || ultimo?.observacoes || undefined;
+}
+
+/** Traduz a situação do processo em uma orientação simples do que o aluno precisa fazer agora. */
+function proximoPasso(
+  processo: Processo,
+  contrato: NestedContrato | null,
+  relatorio: NestedRelatorio | null,
+): Passo {
+  if (processo.status === "concluido") {
+    return {
+      tom: "concluido",
+      titulo: "Estágio concluído",
+      texto: "Seu relatório foi aprovado e o processo está encerrado. Não há nada pendente.",
+    };
+  }
+  if (processo.status === "cancelado") {
+    return {
+      tom: "problema",
+      titulo: "Processo cancelado",
+      texto:
+        "Este processo foi encerrado. Se você vai estagiar em outra empresa, inicie um novo processo.",
+    };
+  }
+  if (!contrato) {
+    return {
+      tom: "acao",
+      titulo: "Envie o contrato de estágio (TCE)",
+      texto:
+        "Envie o PDF do Termo de Compromisso de Estágio assinado por você e pela empresa, com o plano de atividades e a apólice de seguro. O Ibmec assina por último.",
+      acao: "contrato",
+    };
+  }
+  if (contrato.status === "reprovado") {
+    return {
+      tom: "problema",
+      titulo: "Contrato reprovado: corrija e envie de novo",
+      texto: "Veja o motivo abaixo, ajuste o documento com a empresa e envie a nova versão.",
+      motivo: ultimaJustificativa(contrato),
+      acao: "contrato",
+    };
+  }
+  if (contrato.status !== "aprovado") {
+    return {
+      tom: "aguardando",
+      titulo: "Contrato em análise pela Secretaria",
+      texto:
+        "Você não precisa fazer nada agora. Você receberá um e-mail quando a análise terminar.",
+    };
+  }
+  if (!relatorio) {
+    return {
+      tom: "acao",
+      titulo: "Contrato aprovado: envie o relatório de estágio",
+      texto:
+        "Envie o relatório em PDF em até 30 dias após a aprovação do contrato. Depois desse prazo, ele é marcado como fora do prazo.",
+      acao: "relatorio",
+    };
+  }
+  if (relatorio.status === "reprovado") {
+    return {
+      tom: "problema",
+      titulo: "Relatório reprovado: ajuste e envie de novo",
+      texto: "Veja o motivo abaixo, faça os ajustes e envie a nova versão do relatório.",
+      motivo: ultimaJustificativa(relatorio),
+      acao: "relatorio",
+    };
+  }
+  return {
+    tom: "aguardando",
+    titulo: "Relatório em avaliação pela Coordenação",
+    texto: "Você não precisa fazer nada agora. Você receberá um e-mail com o resultado.",
+  };
+}
+
+const TOM_ESTILO: Record<Tom, { caixa: string; icone: typeof Upload }> = {
+  acao: { caixa: "border-primary/30 bg-primary/5", icone: Upload },
+  aguardando: { caixa: "border-border bg-card-alt/50", icone: Clock },
+  problema: { caixa: "border-destructive/30 bg-destructive/5", icone: AlertCircle },
+  concluido: { caixa: "border-success-foreground/20 bg-success/40", icone: CheckCircle2 },
+};
+
+function ProximoPasso({
+  passo,
+  onUploadContrato,
+  onUploadRelatorio,
+}: {
+  passo: Passo;
+  onUploadContrato: () => void;
+  onUploadRelatorio: () => void;
+}) {
+  const estilo = TOM_ESTILO[passo.tom];
+  const Icone = estilo.icone;
+  return (
+    <section aria-label="Próximo passo" className={`rounded-md border p-4 ${estilo.caixa}`}>
+      <div className="flex gap-3">
+        <Icone className="mt-0.5 h-5 w-5 shrink-0 text-primary" />
+        <div className="min-w-0 flex-1">
+          <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            Próximo passo
+          </p>
+          <p className="mt-0.5 font-medium text-foreground">{passo.titulo}</p>
+          <p className="mt-1 text-sm text-foreground/80">{passo.texto}</p>
+          {passo.motivo && (
+            <p className="mt-2 rounded border-l-2 border-destructive/60 bg-card px-3 py-2 text-sm">
+              <span className="font-medium">Motivo: </span>
+              {passo.motivo}
+            </p>
+          )}
+          {passo.acao && (
+            <Button
+              size="sm"
+              className="mt-3 gap-2"
+              onClick={passo.acao === "contrato" ? onUploadContrato : onUploadRelatorio}
+            >
+              <Upload className="h-3.5 w-3.5" />
+              {passo.acao === "contrato" ? "Enviar contrato (PDF)" : "Enviar relatório (PDF)"}
+            </Button>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
+
 function ProcessoCard({
   processo,
   onUploadContrato,
@@ -321,24 +467,29 @@ function ProcessoCard({
 
   return (
     <Card className="overflow-hidden">
-      {/* Header */}
-      <div
-        className="p-6 text-primary-foreground"
-        style={{ background: "var(--gradient-primary)" }}
-      >
+      {/* Cabeçalho */}
+      <div className="border-b border-l-4 border-l-primary px-6 py-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <p className="text-xs uppercase tracking-wider opacity-75">Estágio</p>
-            <h2 className="font-display text-2xl font-medium mt-1">{processo.nome_empresa}</h2>
-            <p className="text-sm opacity-85 mt-1">Aluno: {processo.matricula_aluno}</p>
+            <p className="text-xs font-semibold uppercase tracking-wider text-brand-gold-strong">
+              Estágio
+            </p>
+            <h2 className="font-display text-xl font-semibold text-primary mt-1">
+              {processo.nome_empresa}
+            </h2>
+            {processo.criado_em && (
+              <p className="text-sm text-muted-foreground mt-0.5">
+                Iniciado em {formatarData(processo.criado_em)}
+              </p>
+            )}
           </div>
           <StatusBadge status={processo.status} />
         </div>
       </div>
 
       {/* Roadmap */}
-      <div className="px-6 py-4 border-b bg-card-alt/30">
-        <div className="flex items-center gap-1">
+      <div className="px-6 py-4 border-b bg-card-alt/30 overflow-x-auto">
+        <div className="flex min-w-[560px] items-center gap-1">
           {ROADMAP_STEPS.map((step, idx) => {
             const Icon = step.icon;
             const done = !isReprovado && idx <= roadmapIdx;
@@ -392,22 +543,26 @@ function ProcessoCard({
 
       {/* Body */}
       <div className="p-6">
-        <div className="grid grid-cols-2 gap-4 text-sm mb-4">
+        <ProximoPasso
+          passo={proximoPasso(processo, ultimoContrato, ultimoRelatorio)}
+          onUploadContrato={onUploadContrato}
+          onUploadRelatorio={onUploadRelatorio}
+        />
+
+        <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm my-5">
           <div>
-            <p className="text-xs text-muted-foreground">Secretaria</p>
-            <p className="font-medium">{processo.matricula_secretaria}</p>
+            <dt className="text-xs text-muted-foreground">Secretaria responsável</dt>
+            <dd className="font-medium">
+              {processo.secretaria_nome ?? processo.matricula_secretaria}
+            </dd>
           </div>
           <div>
-            <p className="text-xs text-muted-foreground">Coordenação</p>
-            <p className="font-medium">{processo.matricula_coordenacao}</p>
+            <dt className="text-xs text-muted-foreground">Coordenação do curso</dt>
+            <dd className="font-medium">
+              {processo.coordenacao_nome ?? processo.matricula_coordenacao}
+            </dd>
           </div>
-          <div>
-            <p className="text-xs text-muted-foreground">Status</p>
-            <p className="font-medium">
-              {STATUS_PROCESSO_LABEL[processo.status] ?? processo.status}
-            </p>
-          </div>
-        </div>
+        </dl>
 
         {/* Contratos */}
         {detalhe && detalhe.contrato.length > 0 && (
@@ -472,21 +627,6 @@ function ProcessoCard({
             </div>
           </div>
         )}
-
-        {/* Actions */}
-        <div className="flex flex-wrap gap-2">
-          {(processo.status === "aberto" || processo.status === "reprovado") &&
-            canUploadContrato && (
-              <Button size="sm" variant="outline" className="gap-2" onClick={onUploadContrato}>
-                <Upload className="h-3.5 w-3.5" /> Enviar Contrato
-              </Button>
-            )}
-          {processo.status === "em_andamento" && canUploadRelatorio && (
-            <Button size="sm" variant="outline" className="gap-2" onClick={onUploadRelatorio}>
-              <Upload className="h-3.5 w-3.5" /> Enviar Relatório
-            </Button>
-          )}
-        </div>
 
         {/* Histórico Geral do Processo (Roadmap) */}
         {(() => {

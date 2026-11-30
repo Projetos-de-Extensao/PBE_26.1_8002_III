@@ -20,24 +20,48 @@ import { RoadmapTimeline, type EvaluationItem } from "@/components/roadmap-timel
 interface InboxViewProps {
   title: string;
   description?: string;
-  /** If set, only show processes whose status is in this list */
+  /** Se definido, mostra apenas processos com estes status. */
   filterStatus?: string[];
-  /** Allow user to toggle status filters in the UI (secretaria). */
+  /** Mostra os filtros por status do processo (secretaria). */
   showStatusFilter?: boolean;
-  /** Whether to render the approve/reprove footer (only for pending items). */
+  /** Exibe o painel de aprovar/reprovar (apenas para itens pendentes). */
   allowAvaliacao?: boolean;
   /** Perfis que podem abrir esta caixa de entrada. */
   roles: Role[];
 }
 
-const ALL_STATUS = [
+const STATUS_FILTRAVEIS = [
   "aberto",
-  "pendente",
   "em_andamento",
   "reprovado",
   "concluido",
   "cancelado",
 ] as const;
+
+const CONTRATO_AGUARDANDO = ["pendente", "analise_sec"];
+const RELATORIO_AGUARDANDO = ["aguardando_validacao", "pendente", "analise_coord"];
+
+/** O processo depende de uma ação de quem está logado? */
+function precisaDeAcao(p: Processo, role: Role | undefined): boolean {
+  if (role === "secretaria") {
+    return (
+      p.status === "pendente" || (!!p.contrato && CONTRATO_AGUARDANDO.includes(p.contrato.status))
+    );
+  }
+  if (role === "coordenador") {
+    const relatorios = p.relatorios ?? [];
+    const ultimo = relatorios[relatorios.length - 1];
+    return !!ultimo && RELATORIO_AGUARDANDO.includes(ultimo.status);
+  }
+  return false;
+}
+
+function descricaoPendencia(p: Processo, role: Role | undefined): string | null {
+  if (!precisaDeAcao(p, role)) return null;
+  return role === "secretaria"
+    ? "Contrato aguardando sua análise"
+    : "Relatório aguardando sua avaliação";
+}
 
 export function InboxView({
   title,
@@ -56,80 +80,124 @@ export function InboxView({
     enabled: !!user,
   });
 
-  const allProcessos = useMemo(() => processosData ?? [], [processosData]);
+  const base = useMemo(
+    () =>
+      (processosData ?? [])
+        .filter((p) => !filterStatus || filterStatus.includes(p.status))
+        // O que precisa de ação aparece primeiro; depois, os mais recentes.
+        .sort((a, b) => {
+          const acao = Number(precisaDeAcao(b, user?.role)) - Number(precisaDeAcao(a, user?.role));
+          return acao !== 0 ? acao : b.id - a.id;
+        }),
+    [processosData, filterStatus, user?.role],
+  );
+
+  const totalAcao = useMemo(
+    () => base.filter((p) => precisaDeAcao(p, user?.role)).length,
+    [base, user?.role],
+  );
+
+  const filtros = useMemo(() => {
+    const lista: { id: string; label: string; total: number }[] = [
+      {
+        id: "acao",
+        label: user?.role === "secretaria" ? "Aguardando análise" : "Aguardando avaliação",
+        total: totalAcao,
+      },
+      { id: "todos", label: "Todos", total: base.length },
+    ];
+    if (showStatusFilter) {
+      for (const s of STATUS_FILTRAVEIS) {
+        lista.push({
+          id: s,
+          label: STATUS_PROCESSO_LABEL[s] ?? s,
+          total: base.filter((p) => p.status === s).length,
+        });
+      }
+    }
+    return lista;
+  }, [base, totalAcao, showStatusFilter, user?.role]);
 
   const [busca, setBusca] = useState("");
-  const [statusFiltro, setStatusFiltro] = useState<string>("Todos");
-  const [selecionadoIdx, setSelecionadoIdx] = useState<number>(0);
+  const [filtro, setFiltro] = useState<string>("acao");
+  const [selecionadoId, setSelecionadoId] = useState<number | null>(null);
 
   const lista = useMemo(() => {
-    return allProcessos.filter((p) => {
-      if (filterStatus && !filterStatus.includes(p.status)) return false;
-      if (showStatusFilter && statusFiltro !== "Todos") {
-        // "Pendente" = contrato aguardando análise da Secretaria (o processo segue "aberto").
-        const pendente =
-          p.status === "pendente" ||
-          (p.contrato != null && ["pendente", "analise_sec"].includes(p.contrato.status));
-        if (statusFiltro === "pendente" ? !pendente : p.status !== statusFiltro) return false;
-      }
-      if (busca) {
-        const q = busca.toLowerCase();
-        if (
-          !p.matricula_aluno.toLowerCase().includes(q) &&
-          !p.nome_empresa.toLowerCase().includes(q)
-        )
-          return false;
+    const q = busca.trim().toLowerCase();
+    return base.filter((p) => {
+      if (filtro === "acao" && !precisaDeAcao(p, user?.role)) return false;
+      if (filtro !== "acao" && filtro !== "todos" && p.status !== filtro) return false;
+      if (q) {
+        const alvo = `${p.aluno_nome ?? ""} ${p.matricula_aluno} ${p.nome_empresa}`.toLowerCase();
+        if (!alvo.includes(q)) return false;
       }
       return true;
     });
-  }, [allProcessos, busca, statusFiltro, filterStatus, showStatusFilter]);
+  }, [base, busca, filtro, user?.role]);
 
-  const selecionado = lista[selecionadoIdx] ?? lista[0];
+  const selecionado = lista.find((p) => p.id === selecionadoId) ?? lista[0];
 
   if (isLoading) {
     return (
       <AppShell roles={roles}>
-        <div className="flex items-center justify-center py-24">
+        <div className="flex items-center justify-center py-24" role="status">
           <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+          <span className="sr-only">Carregando processos…</span>
         </div>
       </AppShell>
     );
   }
 
+  const resumo =
+    totalAcao === 0
+      ? "Nada aguardando você no momento."
+      : `${totalAcao} ${totalAcao === 1 ? "item aguardando" : "itens aguardando"} você.`;
+
   return (
     <AppShell roles={roles}>
       <div className="md:h-screen flex flex-col">
-        <div className="px-6 lg:px-10 pt-8 pb-4 border-b">
+        <div className="px-4 sm:px-6 lg:px-10 pt-8 pb-4 border-b">
           <PageHeader
             title={title}
-            description={description ?? `${lista.length} processo(s) na fila.`}
+            description={`${description ? `${description} ` : ""}${resumo}`}
           />
-          {showStatusFilter && (
-            <div className="flex flex-wrap gap-2 -mt-4">
-              {(["Todos", ...ALL_STATUS] as const).map((s) => (
+          <div role="tablist" aria-label="Filtrar processos" className="flex flex-wrap gap-2 -mt-2">
+            {filtros.map((f) => {
+              const ativo = filtro === f.id;
+              return (
                 <button
-                  key={s}
-                  onClick={() => setStatusFiltro(s)}
-                  className={`text-xs rounded-full border px-3 py-1 transition-colors ${
-                    statusFiltro === s
+                  key={f.id}
+                  role="tab"
+                  aria-selected={ativo}
+                  onClick={() => setFiltro(f.id)}
+                  className={`inline-flex items-center gap-1.5 text-xs rounded-md border px-3 py-1.5 transition-colors ${
+                    ativo
                       ? "bg-primary text-primary-foreground border-primary"
-                      : "bg-card text-foreground/70 hover:bg-muted"
+                      : "bg-card text-foreground/80 hover:bg-muted"
                   }`}
                 >
-                  {s === "Todos" ? "Todos" : (STATUS_PROCESSO_LABEL[s] ?? s)}
+                  {f.label}
+                  <span
+                    className={`rounded px-1.5 text-[11px] tabular-nums ${
+                      ativo ? "bg-primary-foreground/15" : "bg-muted text-muted-foreground"
+                    }`}
+                  >
+                    {f.total}
+                  </span>
                 </button>
-              ))}
-            </div>
-          )}
+              );
+            })}
+          </div>
         </div>
 
-        <div className="flex-1 grid md:grid-cols-[380px_1fr] min-h-0">
-          <aside className="border-r flex flex-col min-h-0">
+        <div className="flex-1 grid md:grid-cols-[360px_1fr] min-h-0">
+          <aside className="border-r flex flex-col min-h-0 max-h-[50vh] md:max-h-none">
             <div className="p-4 border-b">
               <div className="relative">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                 <Input
-                  placeholder="Buscar por matrícula ou empresa..."
+                  placeholder="Buscar por aluno, matrícula ou empresa"
+                  aria-label="Buscar por aluno, matrícula ou empresa"
                   value={busca}
                   onChange={(e) => setBusca(e.target.value)}
                   className="pl-9"
@@ -140,27 +208,46 @@ export function InboxView({
               {lista.length === 0 ? (
                 <div className="text-center py-12 px-4">
                   <Inbox className="h-8 w-8 text-muted-foreground mx-auto mb-3" />
-                  <p className="text-sm font-medium">Nenhum processo na fila</p>
-                  <p className="text-xs text-muted-foreground mt-1">Você está em dia.</p>
+                  <p className="text-sm font-medium">
+                    {busca ? "Nenhum resultado para a busca" : "Nenhum processo aqui"}
+                  </p>
+                  <p className="text-xs text-muted-foreground mt-1">
+                    {filtro === "acao" && !busca
+                      ? "Você está em dia. Use o filtro “Todos” para consultar os demais processos."
+                      : "Tente outro filtro ou outro termo de busca."}
+                  </p>
                 </div>
               ) : (
-                lista.map((p, idx) => {
-                  const active = selecionadoIdx === idx;
+                lista.map((p) => {
+                  const active = selecionado?.id === p.id;
+                  const pendencia = descricaoPendencia(p, user?.role);
                   return (
                     <button
-                      key={`${p.id}-${p.matricula_aluno}`}
-                      onClick={() => setSelecionadoIdx(idx)}
-                      className={`w-full text-left rounded-lg border p-3 transition-all ${
+                      key={p.id}
+                      onClick={() => setSelecionadoId(p.id)}
+                      aria-current={active ? "true" : undefined}
+                      className={`w-full text-left rounded-md border p-3 transition-colors ${
                         active
-                          ? "border-primary bg-primary/5 shadow-sm"
-                          : "border-border hover:border-primary/40 hover:bg-muted/40"
+                          ? "border-primary bg-primary/5"
+                          : "border-border bg-card hover:border-primary/40 hover:bg-muted/40"
                       }`}
                     >
-                      <div className="flex items-start justify-between gap-2 mb-1">
-                        <p className="font-medium text-sm truncate">{p.nome_empresa}</p>
+                      <div className="flex items-start justify-between gap-2">
+                        <p className="font-medium text-sm truncate">
+                          {p.aluno_nome ?? p.matricula_aluno}
+                        </p>
                         <StatusBadge status={p.status} />
                       </div>
-                      <p className="text-xs text-muted-foreground">Aluno: {p.matricula_aluno}</p>
+                      <p className="text-xs text-muted-foreground truncate">
+                        {p.matricula_aluno} · {p.nome_empresa}
+                        {p.curso ? ` · ${p.curso}` : ""}
+                      </p>
+                      {pendencia && (
+                        <p className="mt-1.5 inline-flex items-center gap-1.5 text-xs font-medium text-brand-gold-strong">
+                          <span className="h-1.5 w-1.5 rounded-full bg-brand-gold" aria-hidden />
+                          {pendencia}
+                        </p>
+                      )}
                     </button>
                   );
                 })
@@ -388,10 +475,12 @@ function ProcessoDetailPanel({
       {/* Header */}
       <div className="border-b bg-card px-6 py-4 flex items-start justify-between gap-4">
         <div>
-          <h2 className="font-display text-lg font-semibold">{processo.nome_empresa}</h2>
-          <p className="text-xs text-muted-foreground">
-            Aluno: {processo.matricula_aluno} · Secretaria: {processo.matricula_secretaria} ·
-            Coordenação: {processo.matricula_coordenacao}
+          <h2 className="font-display text-lg font-semibold text-primary">
+            {processo.aluno_nome ?? processo.matricula_aluno}
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            {processo.matricula_aluno} · {processo.nome_empresa}
+            {processo.curso ? ` · ${processo.curso}` : ""}
           </p>
         </div>
         <StatusBadge status={processo.status} />
