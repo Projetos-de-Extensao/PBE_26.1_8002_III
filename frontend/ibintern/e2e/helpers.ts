@@ -19,9 +19,16 @@ export async function entrar(page: Page, matricula: string, senha = SENHA_SEED) 
   await page.getByLabel("Senha", { exact: true }).fill(senha);
   await page.getByRole("button", { name: "Entrar", exact: true }).click();
   await expect(page).not.toHaveURL(/\/$/);
+  // O layout autenticado já carregou; se os termos ainda não foram aceitos, o modal
+  // aparece junto com ele (num banco novo, como o do CI, isso sempre acontece).
+  await page.locator("main#conteudo").waitFor();
 
   const termos = page.getByRole("dialog", { name: "Termos de uso e privacidade" });
-  if (await termos.isVisible({ timeout: 2_000 }).catch(() => false)) {
+  const pediuAceite = await termos
+    .waitFor({ state: "visible", timeout: 3_000 })
+    .then(() => true)
+    .catch(() => false);
+  if (pediuAceite) {
     await termos.getByRole("checkbox").check();
     await termos.getByRole("button", { name: "Aceitar e continuar" }).click();
     await expect(termos).toBeHidden();

@@ -265,6 +265,9 @@ AXES_COOLOFF_TIME = 1  # Desbloqueia após 1 hora
 # Bloqueia a combinação matrícula + IP: impede força bruta sem permitir que um atacante
 # bloqueie a conta de um aluno a partir de outra rede.
 AXES_LOCKOUT_PARAMETERS = [['username', 'ip_address']]
+# O login da API recebe a matrícula no campo "username". Sem isto o axes procuraria o campo
+# "matricula" (USERNAME_FIELD), gravaria as falhas sem usuário e bloquearia o IP inteiro.
+AXES_USERNAME_FORM_FIELD = 'username'
 AXES_RESET_ON_SUCCESS = True  # Reseta o contador quando o login é bem-sucedido
 AXES_VERBOSE = True
 

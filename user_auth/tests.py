@@ -120,3 +120,26 @@ class TestRedefinirSenha:
         client.post("/auth/redefinir-senha/", {"uid": uid, "token": token, "new_password": SENHA_FORTE})
 
         assert client.post("/auth/token/refresh/", {"refresh": refresh_antigo}).status_code == 401
+
+
+@pytest.mark.django_db
+class TestBloqueioPorTentativas:
+    def _preparar(self, usuario, senha):
+        usuario.set_password(senha)
+        usuario.precisa_redefinir_senha = False
+        usuario.save()
+
+    def test_bloqueio_de_um_usuario_nao_afeta_outro_no_mesmo_ip(self, aluno, secretaria):
+        self._preparar(aluno, "senha-do-aluno-1")
+        self._preparar(secretaria, "senha-da-sec-1")
+        client = APIClient()
+        for _ in range(6):
+            client.post("/auth/login/", {"username": secretaria.matricula, "password": "errada"})
+
+        bloqueado = client.post("/auth/login/", {"username": secretaria.matricula, "password": "senha-da-sec-1"})
+        assert bloqueado.status_code == 429
+        assert bloqueado.data["code"] == "account_locked"
+
+        # Outra pessoa na mesma rede (mesmo IP) continua conseguindo entrar.
+        outro = client.post("/auth/login/", {"username": aluno.matricula, "password": "senha-do-aluno-1"})
+        assert outro.status_code == 200, (outro.status_code, getattr(outro, "data", outro.content))

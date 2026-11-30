@@ -48,8 +48,10 @@ class LoginAPIView(APIView):
         password = serializer.validated_data["password"]
 
         # UC-01: Verificar se a conta está bloqueada pelo django-axes antes de autenticar
+        # As credenciais precisam ser informadas: sem elas o axes considera só o IP, e
+        # 5 erros de UMA pessoa bloqueariam o login de todos na mesma rede (ex.: campus).
         from axes.utils import AxesProxyHandler
-        if AxesProxyHandler.is_locked(request):
+        if AxesProxyHandler.is_locked(request, credentials={"username": username}):
             return Response(
                 {
                     "detail": "Conta bloqueada temporariamente após múltiplas tentativas incorretas. Tente novamente em 1 hora.",
