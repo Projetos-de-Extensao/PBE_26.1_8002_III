@@ -249,12 +249,19 @@ class FeatureFlagManager(models.Manager):
         """
         return self.model.is_active(flag_name)
 
+    def is_email_enabled(self, logar: bool = True) -> bool:
+        """
+        Retorna se a feature flag de e-mail (env + dados de e-mail + banco) está ativa.
+        """
+        return self.model.is_email_enabled(logar=logar)
+
 
 class FeatureFlag(models.Model):
     """
     Representa uma Feature Flag do sistema, gerenciada pelo Django Admin
     e cacheada no Redis para alta performance.
     """
+    EMAIL_FLAG = "email_enabled"
     name = models.CharField(
         max_length=100,
         unique=True,
@@ -328,6 +335,15 @@ class FeatureFlag(models.Model):
             return flag.is_enabled
         except cls.DoesNotExist:
             return False
+
+    @classmethod
+    def is_email_enabled(cls, logar: bool = True) -> bool:
+        """
+        Verifica se o envio de e-mails está habilitado (feature flag na env,
+        dados obrigatórios na env e FeatureFlag 'email_enabled' no banco).
+        """
+        from core.services.email_service import email_esta_ativo
+        return email_esta_ativo(logar=logar)
 
 
 class EmailLog(models.Model):

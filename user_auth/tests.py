@@ -5,15 +5,19 @@ from django.core import mail
 from django.core.cache import cache
 from rest_framework.test import APIClient
 
-from core.models import EmailLog, RegistroAuditoria
+from core.models import EmailLog, FeatureFlag, RegistroAuditoria
 
 SENHA_FORTE = "Estagio-Ibmec-2026"
 
 
 @pytest.fixture(autouse=True)
-def _limpar_cache():
-    # O limite de requisições usa o cache.
+def _limpar_cache_e_ativar_email():
+    # O limite de requisições usa o cache; garante a feature flag de e-mail ativa nos testes de recuperação.
     cache.clear()
+    FeatureFlag.objects.update_or_create(
+        name=FeatureFlag.EMAIL_FLAG,
+        defaults={"is_enabled": True},
+    )
     yield
     cache.clear()
 

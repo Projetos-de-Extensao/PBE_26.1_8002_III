@@ -43,6 +43,10 @@ def enviar_email_novo_envio(self, email_destino, nome_aluno, nome_documento):
         nome_aluno: Nome do aluno que enviou o documento.
         nome_documento: Tipo do documento (ex: 'Contrato de Estágio').
     """
+    from core.services.email_service import email_esta_ativo
+    if not email_esta_ativo(destinatario=email_destino):
+        return
+
     from core.models import EmailLog
     from core.enums import StatusEmail
 
@@ -120,6 +124,10 @@ def enviar_email_avaliacao(self, email_destino, nome_aluno, status_avaliacao, ob
         status_avaliacao: Status da avaliação ('aprovado' ou 'reprovado').
         observacoes: Observações do avaliador (opcional).
     """
+    from core.services.email_service import email_esta_ativo
+    if not email_esta_ativo(destinatario=email_destino):
+        return
+
     from core.models import EmailLog
     from core.enums import StatusEmail
 
@@ -192,6 +200,10 @@ def enviar_email_grade_atualizada(self, email_destino, nome_aluno, matricula_alu
     """
     Envia notificação de atualização de grade horária (para secretaria).
     """
+    from core.services.email_service import email_esta_ativo
+    if not email_esta_ativo(destinatario=email_destino):
+        return
+
     from core.models import EmailLog
     from core.enums import StatusEmail
 
@@ -267,6 +279,10 @@ def enviar_email_redefinicao_senha(self, email_destino, nome, matricula, link):
     Segurança: o link contém um token de uso único; ele vai no e-mail, mas NÃO é
     gravado no EmailLog (quem tem acesso ao admin não pode usar o link de outra pessoa).
     """
+    from core.services.email_service import email_esta_ativo
+    if not email_esta_ativo(destinatario=email_destino):
+        return
+
     from core.models import EmailLog
     from core.enums import StatusEmail
 
