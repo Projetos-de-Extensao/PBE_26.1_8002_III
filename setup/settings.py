@@ -18,7 +18,12 @@ if not SECRET_KEY:
         raise ImproperlyConfigured("Defina DJANGO_SECRET_KEY (obrigatória com DEBUG=False).")
     SECRET_KEY = 'django-insecure-dev-only-key'
 
-ALLOWED_HOSTS = [h.strip() for h in os.environ.get('ALLOWED_HOSTS', 'localhost,127.0.0.1').split(',') if h.strip()]
+def _limpar_host(valor: str) -> str:
+    host = valor.strip().replace('https://', '').replace('http://', '')
+    return host.split('/')[0].strip()
+
+
+ALLOWED_HOSTS = [_limpar_host(h) for h in os.environ.get('ALLOWED_HOSTS', 'localhost,127.0.0.1').split(',') if _limpar_host(h)]
 
 INSTALLED_APPS = [
     'django.contrib.admin',
@@ -86,12 +91,11 @@ WSGI_APPLICATION = 'setup.wsgi.application'
 
 AUTH_USER_MODEL = 'core.Usuario'
 
-_DATABASE_URL = os.environ.get('DATABASE_URL', '').strip()
-if _DATABASE_URL:
+if os.environ.get('DATABASE_URL', '').strip():
     import dj_database_url
     DATABASES = {
         'default': dj_database_url.config(
-            default=_DATABASE_URL,
+            default=os.environ['DATABASE_URL'].strip(),
             # Reaproveita conexões entre requisições (menos latência em picos de acesso).
             conn_max_age=int(os.environ.get('DB_CONN_MAX_AGE', '60')),
             conn_health_checks=True,
@@ -262,17 +266,17 @@ CELERY_TASK_EAGER_PROPAGATES = False
 
 # CORS — apenas as origens do front-end configuradas (a autenticação é por JWT no header).
 CORS_ALLOWED_ORIGINS = [
-    o.strip()
+    o.strip().rstrip('/')
     for o in os.environ.get(
         'CORS_ALLOWED_ORIGINS',
         'http://localhost:5173,http://127.0.0.1:5173,http://localhost:8080,http://localhost:3000',
     ).split(',')
-    if o.strip()
+    if o.strip().rstrip('/')
 ]
 # O front lê o X-Request-ID para mostrar o código do erro ao usuário.
 CORS_EXPOSE_HEADERS = ['X-Request-ID', 'Content-Disposition']
 CSRF_TRUSTED_ORIGINS = [
-    o.strip() for o in os.environ.get('CSRF_TRUSTED_ORIGINS', '').split(',') if o.strip()
+    o.strip().rstrip('/') for o in os.environ.get('CSRF_TRUSTED_ORIGINS', '').split(',') if o.strip().rstrip('/')
 ]
 
 # Autenticação: Backend do django-axes DEVE vir antes do backend padrão
