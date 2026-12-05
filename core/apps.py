@@ -7,4 +7,6 @@ class CoreConfig(AppConfig):
 
     def ready(self):
         from .cache import conectar_sinais
+        from .services.email_service import verificar_configuracao_email_startup
         conectar_sinais()
+        verificar_configuracao_email_startup()

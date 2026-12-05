@@ -9,8 +9,16 @@ from django.test import override_settings
 from django.core import mail
 
 from core.services.email_service import EmailNotificationService
-from core.models import EmailLog
+from core.models import EmailLog, FeatureFlag
 from core.enums import StatusEmail
+
+
+@pytest.fixture(autouse=True)
+def _habilitar_flag_email():
+    FeatureFlag.objects.update_or_create(
+        name=FeatureFlag.EMAIL_FLAG,
+        defaults={'is_enabled': True},
+    )
 
 
 @pytest.mark.django_db

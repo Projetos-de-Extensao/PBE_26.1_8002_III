@@ -12,3 +12,11 @@ DATABASES = {"default": {"ENGINE": "django.db.backends.sqlite3", "NAME": ":memor
 CELERY_TASK_ALWAYS_EAGER = True
 # Os testes rodam dentro de uma transação que nunca é confirmada.
 EXECUTAR_APOS_COMMIT_IMEDIATAMENTE = True
+
+# Configuração padrão de e-mail para os testes (isolada do .env local).
+EMAIL_ENABLED = True
+EMAIL_HOST = "smtp.test.local"
+EMAIL_PORT = 2525
+EMAIL_HOST_USER = "test-user"
+EMAIL_HOST_PASSWORD = "test-password"
+DEFAULT_FROM_EMAIL = "notificacoes@ibintern.com.br"

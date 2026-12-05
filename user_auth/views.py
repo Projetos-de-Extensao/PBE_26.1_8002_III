@@ -316,8 +316,13 @@ class EsqueciSenhaAPIView(APIView):
             uid = urlsafe_base64_encode(force_bytes(user.pk))
             token = default_token_generator.make_token(user)
             link = f"{settings.FRONTEND_URL}/redefinir-senha?uid={uid}&token={token}"
-            from core.email_tasks import enviar_email_redefinicao_senha
-            enfileirar(enviar_email_redefinicao_senha, user.email, user.nome, user.matricula, link)
+            from core.services.email_service import EmailNotificationService
+            EmailNotificationService.notificar_redefinicao_senha(
+                email_destino=user.email,
+                nome=user.nome,
+                matricula=user.matricula,
+                link=link,
+            )
             auditoria.registrar(request, RegistroAuditoria.Acao.SENHA_RECUPERACAO_SOLICITADA, usuario=user)
 
         return Response({"detail": MENSAGEM_ESQUECI_SENHA}, status=status.HTTP_200_OK)

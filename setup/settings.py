@@ -213,15 +213,37 @@ if not DEBUG:
     SECURE_HSTS_INCLUDE_SUBDOMAINS = True
     SECURE_HSTS_PRELOAD = True
 
-EMAIL_BACKEND = os.environ.get('EMAIL_BACKEND', 'django.core.mail.backends.smtp.EmailBackend')
-EMAIL_HOST = os.environ.get('EMAIL_HOST', 'sandbox.smtp.mailtrap.io')
-EMAIL_PORT = int(os.environ.get('EMAIL_PORT', 2525))
-EMAIL_HOST_USER = os.environ.get('EMAIL_USER', '')
-EMAIL_HOST_PASSWORD = os.environ.get('EMAIL_PASSWORD', '')
-EMAIL_USE_TLS = True
-EMAIL_USE_SSL = False
-DEFAULT_FROM_EMAIL = 'notificacoes@ibintern.com.br'
-SECRETARIA_DEFAULT_EMAIL = os.environ.get('SECRETARIA_DEFAULT_EMAIL', 'secretaria@ibmec.edu.br')
+def _parse_int_env(var_name: str, default: int | None = None) -> int | None:
+    raw = os.environ.get(var_name)
+    if raw is None:
+        return default
+    raw = raw.strip()
+    if not raw:
+        return None
+    try:
+        return int(raw)
+    except ValueError:
+        return None
+
+
+def _parse_bool_env(var_name: str, default: bool = False) -> bool:
+    raw = os.environ.get(var_name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in ('true', '1', 'yes')
+
+
+EMAIL_ENABLED = _parse_bool_env('EMAIL_ENABLED', default=True)
+EMAIL_FEATURE_FLAG_NAME = 'email_enabled'
+EMAIL_BACKEND = os.environ.get('EMAIL_BACKEND', 'django.core.mail.backends.smtp.EmailBackend').strip()
+EMAIL_HOST = os.environ.get('EMAIL_HOST', 'sandbox.smtp.mailtrap.io').strip()
+EMAIL_PORT = _parse_int_env('EMAIL_PORT', 2525)
+EMAIL_HOST_USER = os.environ.get('EMAIL_USER', '').strip()
+EMAIL_HOST_PASSWORD = os.environ.get('EMAIL_PASSWORD', '').strip()
+EMAIL_USE_TLS = _parse_bool_env('EMAIL_USE_TLS', default=True)
+EMAIL_USE_SSL = _parse_bool_env('EMAIL_USE_SSL', default=False)
+DEFAULT_FROM_EMAIL = os.environ.get('DEFAULT_FROM_EMAIL', 'notificacoes@ibintern.com.br').strip()
+SECRETARIA_DEFAULT_EMAIL = os.environ.get('SECRETARIA_DEFAULT_EMAIL', 'secretaria@ibmec.edu.br').strip()
 
 CELERY_BROKER_URL = os.environ.get('CELERY_BROKER_URL', 'amqp://guest:guest@localhost:5672//')
 CELERY_RESULT_BACKEND = os.environ.get('CELERY_RESULT_BACKEND', 'rpc://')

@@ -6,12 +6,19 @@ from smtplib import SMTPException
 from unittest.mock import patch, MagicMock
 
 from core.email_tasks import enviar_email_novo_envio, enviar_email_avaliacao
-from core.models import EmailLog
+from core.models import EmailLog, FeatureFlag
 from core.enums import StatusEmail
 from core.services.email_service import EmailNotificationService
 
 
 # ── Fixtures ──────────────────────────────────────────────────────────
+
+@pytest.fixture(autouse=True)
+def _habilitar_flag_email():
+    FeatureFlag.objects.update_or_create(
+        name=FeatureFlag.EMAIL_FLAG,
+        defaults={"is_enabled": True},
+    )
 
 @pytest.fixture
 def email_destino():

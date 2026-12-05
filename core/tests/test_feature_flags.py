@@ -213,3 +213,203 @@ class TestInvalidacaoCacheFeatureFlag:
         with patch("django.core.cache.cache.set") as cache_set:
             FeatureFlag.objects.create(name="com_validade", is_enabled=True)
         assert cache_set.call_args.kwargs["timeout"] == FeatureFlag.CACHE_TIMEOUT
+
+
+@pytest.mark.django_db
+class TestEmailFeatureFlag:
+    """Testes da feature flag de e-mail (env + dados de configuração + banco via seed)."""
+
+    def test_sem_seed_flag_nao_existe_no_banco_e_bloqueia_email(self, caplog):
+        import logging
+        from django.core import mail
+        from core.models import EmailLog
+        from core.services.email_service import EmailNotificationService
+
+        assert not FeatureFlag.objects.filter(name=FeatureFlag.EMAIL_FLAG).exists()
+        assert FeatureFlag.objects.is_email_enabled(logar=False) is False
+
+        with caplog.at_level(logging.WARNING, logger="core.services.email_service"):
+            enviado = EmailNotificationService.notificar_novo_envio(
+                email_destino="secretaria@ibmec.edu.br",
+                nome_aluno="João Silva",
+                nome_documento="Contrato de Estágio",
+            )
+
+        assert enviado is False
+        assert len(mail.outbox) == 0
+        assert EmailLog.objects.count() == 0
+        assert any(
+            "não está ativado por causa de feature flag no banco" in rec.getMessage()
+            and FeatureFlag.EMAIL_FLAG in rec.getMessage()
+            for rec in caplog.records
+        )
+
+    def test_desativa_e_loga_quando_env_email_enabled_false(self, settings, caplog):
+        import logging
+        from django.core import mail
+        from core.models import EmailLog
+        from core.services.email_service import EmailNotificationService
+
+        FeatureFlag.objects.create(name=FeatureFlag.EMAIL_FLAG, is_enabled=True)
+        settings.EMAIL_ENABLED = False
+        mail.outbox.clear()
+
+        with caplog.at_level(logging.WARNING, logger="core.services.email_service"):
+            enviado = EmailNotificationService.notificar_novo_envio(
+                email_destino="secretaria@ibmec.edu.br",
+                nome_aluno="João Silva",
+                nome_documento="Contrato de Estágio",
+            )
+
+        assert enviado is False
+        assert len(mail.outbox) == 0
+        assert EmailLog.objects.count() == 0
+        assert any(
+            "não está ativado por causa de feature flag na env" in rec.getMessage()
+            and "EMAIL_ENABLED=False" in rec.getMessage()
+            for rec in caplog.records
+        )
+
+    @pytest.mark.parametrize(
+        "attr_setting,valor_invalido,nome_env_esperado",
+        [
+            ("EMAIL_HOST_USER", "", "EMAIL_USER"),
+            ("EMAIL_HOST_PASSWORD", "", "EMAIL_PASSWORD"),
+            ("EMAIL_HOST", "   ", "EMAIL_HOST"),
+            ("EMAIL_PORT", None, "EMAIL_PORT"),
+            ("EMAIL_PORT", 0, "EMAIL_PORT"),
+            ("DEFAULT_FROM_EMAIL", "", "DEFAULT_FROM_EMAIL"),
+            ("EMAIL_BACKEND", "", "EMAIL_BACKEND"),
+        ],
+    )
+    def test_desativa_e_loga_quando_falta_dado_na_env(
+        self, settings, caplog, attr_setting, valor_invalido, nome_env_esperado
+    ):
+        import logging
+        from django.core import mail
+        from core.models import EmailLog
+        from core.services.email_service import EmailNotificationService, obter_dados_email_faltando
+
+        FeatureFlag.objects.create(name=FeatureFlag.EMAIL_FLAG, is_enabled=True)
+        setattr(settings, attr_setting, valor_invalido)
+        mail.outbox.clear()
+
+        assert nome_env_esperado in obter_dados_email_faltando()
+
+        with caplog.at_level(logging.WARNING, logger="core.services.email_service"):
+            enviado = EmailNotificationService.notificar_avaliacao(
+                email_destino="aluno@ibmec.edu.br",
+                nome_aluno="Maria Souza",
+                status="aprovado",
+            )
+
+        assert enviado is False
+        assert len(mail.outbox) == 0
+        assert EmailLog.objects.count() == 0
+        assert any(
+            "não está ativado por causa de env" in rec.getMessage()
+            and nome_env_esperado in rec.getMessage()
+            for rec in caplog.records
+        )
+
+    def test_desativa_e_loga_quando_flag_no_banco_inativa_e_reativa_ao_ligar(self, caplog):
+        import logging
+        from django.core import mail
+        from core.models import EmailLog
+        from core.services.email_service import EmailNotificationService
+
+        flag = FeatureFlag.objects.create(name=FeatureFlag.EMAIL_FLAG, is_enabled=False)
+        mail.outbox.clear()
+
+        with caplog.at_level(logging.WARNING, logger="core.services.email_service"):
+            enviado = EmailNotificationService.notificar_novo_envio(
+                email_destino="secretaria@ibmec.edu.br",
+                nome_aluno="João Silva",
+                nome_documento="Contrato de Estágio",
+            )
+
+        assert enviado is False
+        assert len(mail.outbox) == 0
+        assert EmailLog.objects.count() == 0
+        assert any(
+            "não está ativado por causa de feature flag no banco" in rec.getMessage()
+            and FeatureFlag.EMAIL_FLAG in rec.getMessage()
+            for rec in caplog.records
+        )
+
+        # Reativar no banco deve atualizar o cache imediatamente e permitir o envio
+        flag.is_enabled = True
+        flag.save()
+
+        enviado_apos_reativar = EmailNotificationService.notificar_novo_envio(
+            email_destino="secretaria@ibmec.edu.br",
+            nome_aluno="João Silva",
+            nome_documento="Contrato de Estágio",
+        )
+        assert enviado_apos_reativar is True
+        assert len(mail.outbox) == 1
+        assert EmailLog.objects.count() == 1
+
+    def test_esqueci_senha_nao_envia_email_quando_desativado_mas_mantem_resposta_200(
+        self, settings, aluno, caplog
+    ):
+        import logging
+        from django.core import mail
+        from rest_framework.test import APIClient
+
+        FeatureFlag.objects.create(name=FeatureFlag.EMAIL_FLAG, is_enabled=True)
+        settings.EMAIL_HOST_USER = ""
+        settings.EMAIL_HOST_PASSWORD = ""
+        mail.outbox.clear()
+
+        with caplog.at_level(logging.WARNING, logger="core.services.email_service"):
+            resp = APIClient().post("/auth/esqueci-senha/", {"matricula": aluno.matricula})
+
+        assert resp.status_code == 200
+        assert len(mail.outbox) == 0
+        assert any(
+            "EMAIL_USER" in rec.getMessage() and "EMAIL_PASSWORD" in rec.getMessage()
+            for rec in caplog.records
+        )
+
+    def test_tasks_celery_bloqueiam_envio_direto_quando_email_desativado(self, settings, caplog):
+        import logging
+        from core.email_tasks import (
+            enviar_email_avaliacao,
+            enviar_email_grade_atualizada,
+            enviar_email_novo_envio,
+            enviar_email_redefinicao_senha,
+        )
+        from core.models import EmailLog
+
+        FeatureFlag.objects.create(name=FeatureFlag.EMAIL_FLAG, is_enabled=True)
+        settings.EMAIL_ENABLED = False
+
+        with patch("core.email_tasks.EmailMultiAlternatives") as mock_smtp, caplog.at_level(
+            logging.WARNING, logger="core.services.email_service"
+        ):
+            enviar_email_novo_envio("sec@ibmec.edu.br", "João", "Contrato")
+            enviar_email_avaliacao("aluno@ibmec.edu.br", "João", "aprovado")
+            enviar_email_grade_atualizada("sec@ibmec.edu.br", "João", "20260001", [])
+            enviar_email_redefinicao_senha("aluno@ibmec.edu.br", "João", "20260001", "http://link")
+
+        mock_smtp.assert_not_called()
+        assert EmailLog.objects.count() == 0
+        assert len(caplog.records) == 4
+
+    def test_verificacao_startup_loga_env_flag_e_dados_faltando_juntos(self, settings, caplog):
+        import logging
+        from core.services.email_service import verificar_configuracao_email_startup
+
+        FeatureFlag.objects.create(name=FeatureFlag.EMAIL_FLAG, is_enabled=True)
+        settings.EMAIL_ENABLED = False
+        settings.EMAIL_HOST_PASSWORD = ""
+
+        with caplog.at_level(logging.WARNING, logger="core.services.email_service"):
+            ativo = verificar_configuracao_email_startup()
+
+        assert ativo is False
+        assert any(
+            "EMAIL_ENABLED=False" in rec.getMessage() and "EMAIL_PASSWORD" in rec.getMessage()
+            for rec in caplog.records
+        )
