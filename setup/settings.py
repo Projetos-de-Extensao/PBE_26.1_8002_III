@@ -86,11 +86,12 @@ WSGI_APPLICATION = 'setup.wsgi.application'
 
 AUTH_USER_MODEL = 'core.Usuario'
 
-if os.environ.get('DATABASE_URL'):
+_DATABASE_URL = os.environ.get('DATABASE_URL', '').strip()
+if _DATABASE_URL:
     import dj_database_url
     DATABASES = {
         'default': dj_database_url.config(
-            default=os.environ['DATABASE_URL'],
+            default=_DATABASE_URL,
             # Reaproveita conexões entre requisições (menos latência em picos de acesso).
             conn_max_age=int(os.environ.get('DB_CONN_MAX_AGE', '60')),
             conn_health_checks=True,
