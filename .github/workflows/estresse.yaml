@@ -1,0 +1,84 @@
+# Teste de estresse: sobe a API como em produção (gunicorn + PostgreSQL + Redis + bucket)
+# e aumenta o número de usuários simultâneos em etapas até ela quebrar.
+#
+# Rode pela aba Actions → "Teste de estresse" → Run workflow. O resultado aparece no
+# resumo da execução e fica salvo como artefato (estresse.json).
+#
+# Atenção: o runner do GitHub tem 2 vCPUs e 7 GB, e o script de carga roda na mesma
+# máquina. O número mostra o comportamento relativo (onde e como a API degrada), não a
+# capacidade exata do servidor de produção.
+name: Teste de estresse
+
+on:
+  workflow_dispatch:
+    inputs:
+      max_usuarios:
+        description: "Máximo de usuários simultâneos"
+        default: "800"
+      duracao_etapa:
+        description: "Segundos por etapa"
+        default: "45"
+      workers:
+        description: "Workers do gunicorn"
+        default: "4"
+  # Também roda quando este arquivo ou o script de carga mudam.
+  push:
+    paths:
+      - .github/workflows/estresse.yaml
+      - scripts/teste_carga.py
+
+jobs:
+  estresse:
+    name: Estresse (API em configuração de produção)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      WEB_CONCURRENCY: ${{ inputs.workers || '4' }}
+
+    steps:
+      - name: Baixa o código
+        uses: actions/checkout@v4
+
+      - name: Sobe API, worker, PostgreSQL, Redis, RabbitMQ e bucket
+        run: docker compose -f docker-compose.yml -f docker-compose.carga.yml up -d --build web celery
+
+      - name: Aguarda a API ficar saudável
+        run: |
+          for i in $(seq 1 90); do
+            curl -sf http://localhost:8000/saude/ && exit 0
+            sleep 2
+          done
+          docker compose logs web; exit 1
+
+      - name: Estresse em etapas até quebrar
+        run: |
+          python3 scripts/teste_carga.py --url http://localhost:8000 --estresse \
+            --max-usuarios "${{ inputs.max_usuarios || '800' }}" \
+            --duracao-etapa "${{ inputs.duracao_etapa || '45' }}" \
+            --pausa 0.5 --relatorio estresse.json | tee estresse.txt
+          {
+            echo "## Teste de estresse"
+            echo
+            echo "Gunicorn com $WEB_CONCURRENCY workers num runner de 2 vCPUs (carga gerada na mesma máquina)."
+            echo
+            echo '```'
+            cat estresse.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Uso de CPU e memória dos containers no fim
+        if: always()
+        run: docker stats --no-stream
+
+      - name: Salva o resultado
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: estresse
+          path: |
+            estresse.json
+            estresse.txt
+
+      - name: Logs em caso de falha
+        if: failure()
+        run: docker compose logs --tail 200
