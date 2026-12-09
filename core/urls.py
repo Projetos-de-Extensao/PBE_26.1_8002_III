@@ -1,6 +1,6 @@
 from django.urls import path
 from . import views
-from .views import UploadContrato, AvaliarContratoAPIView, AvaliarRelatorioAPIView, UploadRelatorio, ReprovarContratoAPIView, DownloadContratoAPIView, AtualizarContratoAPIView, AtualizarRelatorioAPIView, MeuHistoricoAPIView
+from .views import UploadContrato, AvaliarContratoAPIView, AvaliarRelatorioAPIView, UploadRelatorio, ReprovarContratoAPIView, DownloadContratoAPIView, AtualizarContratoAPIView, MeuHistoricoAPIView
 from .dashboard_views import DashboardIndicadoresAPIView
 
 urlpatterns = [
@@ -14,7 +14,6 @@ urlpatterns = [
     path('contrato/<int:id>/download/', DownloadContratoAPIView.as_view(), name='download_contrato'),
     path('processo/<int:id>/reprovar/', ReprovarContratoAPIView.as_view(), name='reprovar_contrato'),
     path('processo/<int:id>/relatorio/', UploadRelatorio.as_view(), name='upload_relatorio'),
-    path('processo/<int:id>/relatorio/atualizar/', AtualizarRelatorioAPIView.as_view(), name='atualizar_relatorio'),
     path('relatorio/avaliar/', AvaliarRelatorioAPIView.as_view(), name='avaliar_relatorio'),
     path('meu-historico/', MeuHistoricoAPIView.as_view(), name='meu_historico'),
     path('dashboard/indicadores/', DashboardIndicadoresAPIView.as_view(), name='dashboard_indicadores'),

@@ -2,8 +2,8 @@ from celery import shared_task
 from .services.AI.lerContrato import lerContrato
 from .services.ler_extrair_infos_pdf import ler_pdf_modo_layout
 from django.db import models
-from .enums import DiasDaSemana, Turno, StatusContrato, StatusProcesso, StatusRelatorio, Veredito
-from .models import Aluno, Contrato, FeatureFlag, HistoricoAvaliacaoContrato, HistoricoAvaliacaoRelatorio, Horarios, Relatorio
+from .enums import DiasDaSemana, Turno, StatusContrato, StatusProcesso, Veredito
+from .models import Aluno, Contrato, HistoricoAvaliacaoContrato, Horarios
 from . import email_tasks
 from .transacoes import enfileirar
 
@@ -211,103 +211,5 @@ def validarContrato(fileId, alunoId):
             Veredito.APROVADO,
             PREFIXO_VALIDACAO_AUTOMATICA + " Contrato aprovado em todas as verificações.",
             "Nenhuma irregularidade detectada nas regras de negócio.",
-        )
-
-@shared_task(bind=True, max_retries=3)
-def processarRelatorioComIa(self, relatorio_id):
-    from core.services.AI.lerRelatorio import lerRelatorio
-
-    try:
-        relatorio = Relatorio.objects.get(id=relatorio_id)
-        if not relatorio.arquivo:
-            return
-
-        string_relatorio = ler_pdf_modo_layout(relatorio.arquivo)
-
-        dados = lerRelatorio(string_relatorio)
-    except Exception as e:
-        raise self.retry(exc=e, countdown=60)
-
-    relatorio.titulo = dados.get("titulo") or ""
-    relatorio.corpo = dados.get("corpo") or ""
-    relatorio.save()
-
-    if FeatureFlag.objects.is_active("report_evaluation_ai"):
-        enfileirar(avaliarRelatorioComIa, relatorio.id)
-
-@shared_task(bind=True, max_retries=3)
-def avaliarRelatorioComIa(self, relatorio_id):
-    from core.services.AI.lerRelatorio import avaliarRelatorio, carregar_ementa_curso
-    from core.services.email_service import EmailNotificationService
-
-    try:
-        relatorio = Relatorio.objects.select_related(
-            'processo_id__aluno__curso'
-        ).get(id=relatorio_id)
-        curso = relatorio.processo_id.aluno.curso
-
-        # Roteamento Dinâmico de Ementas com fallback para o banco de dados
-        try:
-            ementa_texto = carregar_ementa_curso(curso.nome)
-        except FileNotFoundError:
-            if curso.ementa_md:
-                ementa_texto = curso.ementa_md.read().decode("utf-8")
-            else:
-                return
-
-        resultado = avaliarRelatorio(relatorio.corpo, ementa_texto)
-    except Exception as e:
-        raise self.retry(exc=e, countdown=60)
-
-    justificativa = resultado.get("justificativa", "")
-    # A avaliação automática é registrada em nome do coordenador da área do curso do aluno.
-    coordenador = curso.areaId.coordenador
-
-    is_aprovado = resultado.get("status") == "APROVADO" if "status" in resultado else resultado.get("compativel", True)
-
-    if is_aprovado:
-        relatorio.status = StatusRelatorio.APROVADO
-        relatorio.save()
-
-        processo = relatorio.processo_id
-        processo.status = StatusProcesso.CONCLUIDO
-        processo.save()
-
-        if coordenador:
-            HistoricoAvaliacaoRelatorio.objects.create(
-                observacoes=f"Avaliação Automática por IA: {justificativa}",
-                veredito=Veredito.APROVADO,
-                avaliador=coordenador,
-                relatorio_id=relatorio,
-                justificativa=justificativa,
-            )
-
-        aluno = relatorio.processo_id.aluno
-        EmailNotificationService.notificar_avaliacao(
-            email_destino=aluno.email,
-            nome_aluno=aluno.nome,
-            status=Veredito.APROVADO,
-            observacoes=f"Relatório aprovado automaticamente: {justificativa}",
-        )
-    else:
-        # O processo continua em andamento para o aluno poder reenviar o relatório corrigido.
-        relatorio.status = StatusRelatorio.REPROVADO
-        relatorio.save()
-
-        if coordenador:
-            HistoricoAvaliacaoRelatorio.objects.create(
-                observacoes=f"Avaliação Automática por IA: {justificativa}",
-                veredito=Veredito.REPROVADO,
-                avaliador=coordenador,
-                relatorio_id=relatorio,
-                justificativa=justificativa or "Atividades incompatíveis com o curso.",
-            )
-
-        aluno = relatorio.processo_id.aluno
-        EmailNotificationService.notificar_avaliacao(
-            email_destino=aluno.email,
-            nome_aluno=aluno.nome,
-            status=Veredito.REPROVADO,
-            observacoes=f"Relatório reprovado automaticamente: {justificativa}",
         )
 

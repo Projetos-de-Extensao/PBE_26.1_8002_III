@@ -160,26 +160,117 @@ class RequestLogMiddleware:
 
 # ── Erros ────────────────────────────────────────────────────────────────────
 
+MENSAGEM_ERRO_VALIDACAO = "Dados inválidos na requisição."
+CODIGO_ERRO_VALIDACAO = "invalid_input"
+
+_PADRAO_CONTROLE_LOG = re.compile(r"[\x00-\x1f\x7f]+")
+
+
+def sanitizar_para_log(valor, limite: int = 120) -> str:
+    """
+    Remove quebras de linha/caracteres de controle (prevenção de Log Injection - CWE-117)
+    e limita o tamanho (prevenção de Log Flooding - CWE-400).
+    """
+    texto = _PADRAO_CONTROLE_LOG.sub(" ", str(valor)).strip()
+    if len(texto) > limite:
+        return f"{texto[:limite]}..."
+    return texto
+
+
+def _extrair_user_id(request) -> str:
+    usuario = getattr(request, "user", None)
+    user_id = getattr(usuario, "pk", None) if getattr(usuario, "is_authenticated", False) else None
+    return str(user_id) if user_id else "-"
+
+
+def registrar_erro_validacao(campo: str, codigo: str, detalhe: str = "", request=None) -> None:
+    """Registra internamente o motivo real de falha de validação/segurança sem expô-lo ao cliente."""
+    campo_limpo = sanitizar_para_log(campo, 64)
+    codigo_limpo = sanitizar_para_log(codigo, 64)
+    detalhe_limpo = sanitizar_para_log(detalhe, 240)
+
+    token_user = None
+    if request is not None and _user_id.get() == "-":
+        token_user = _user_id.set(_extrair_user_id(request))
+    try:
+        logger_erros.warning(
+            "Validação rejeitada em '%s' [%s]%s",
+            campo_limpo,
+            codigo_limpo,
+            f": {detalhe_limpo}" if detalhe_limpo else "",
+            extra={
+                "campo": campo_limpo,
+                "codigo_validacao": codigo_limpo,
+            },
+        )
+    finally:
+        if token_user is not None:
+            _user_id.reset(token_user)
+
+
 def drf_exception_handler(exc, context):
-    """Usa o handler padrão do DRF e registra erros inesperados com o request_id."""
+    """
+    Trata exceções da API ocultando detalhes internos de infraestrutura/filtros (CWE-209):
+    - Erros 400 (ValidationError / ParseError) são registrados em log com o motivo real e
+      retornam ao cliente apenas um envelope padronizado e genérico com `request_id`.
+    - Erros 500 inesperados são registrados com stack trace e retornam mensagem genérica.
+    """
+    from rest_framework.exceptions import ParseError, ValidationError as DRFValidationError
     from rest_framework.views import exception_handler
 
-    response = exception_handler(exc, context)
-    if response is None:
-        request = context.get("request")
-        logger_erros.exception(
-            "Erro não tratado em %s %s",
-            getattr(request, "method", "?"),
-            getattr(request, "path", "?"),
-        )
-        return JsonResponse(
-            {
-                "detail": "Erro interno. Se o problema continuar, informe o código ao suporte.",
-                "request_id": get_request_id(),
-            },
-            status=500,
-        )
-    return response
+    request = context.get("request")
+    metodo = getattr(request, "method", "?")
+    caminho = getattr(request, "path", "?")
+
+    token_user = None
+    if request is not None and _user_id.get() == "-":
+        token_user = _user_id.set(_extrair_user_id(request))
+
+    try:
+        response = exception_handler(exc, context)
+        if response is None:
+            logger_erros.exception(
+                "Erro não tratado em %s %s",
+                metodo,
+                caminho,
+            )
+            return JsonResponse(
+                {
+                    "detail": "Erro interno. Se o problema continuar, informe o código ao suporte.",
+                    "request_id": get_request_id(),
+                },
+                status=500,
+            )
+
+        if isinstance(exc, (DRFValidationError, ParseError)) or response.status_code == 400:
+            codigos = exc.get_codes() if hasattr(exc, "get_codes") else getattr(exc, "default_code", "bad_request")
+            detalhe_interno = sanitizar_para_log(getattr(exc, "detail", response.data), limite=300)
+            logger_erros.warning(
+                "Requisição inválida (400) em %s %s [%s]: %s",
+                metodo,
+                caminho,
+                type(exc).__name__,
+                detalhe_interno,
+                extra={
+                    "method": metodo,
+                    "path": caminho,
+                    "status": response.status_code,
+                    "error_type": type(exc).__name__,
+                    "error_codes": codigos,
+                },
+            )
+            view = context.get("view")
+            if isinstance(exc, ParseError) or getattr(view, "ocultar_detalhes_validacao", False):
+                response.data = {
+                    "detail": MENSAGEM_ERRO_VALIDACAO,
+                    "code": CODIGO_ERRO_VALIDACAO,
+                    "request_id": get_request_id(),
+                }
+
+        return response
+    finally:
+        if token_user is not None:
+            _user_id.reset(token_user)
 
 
 def handler500(request, *args, **kwargs):

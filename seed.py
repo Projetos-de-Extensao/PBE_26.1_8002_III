@@ -121,8 +121,6 @@ for i in range(1, 4):
 # 5. Criar Feature Flags padrão ativas
 flags = [
     "async_contract_ai",
-    "async_report_ai",
-    "report_evaluation_ai",
     FeatureFlag.EMAIL_FLAG,
 ]
 for flag_name in flags:

@@ -4,7 +4,8 @@ from rest_framework import serializers
 from django.contrib.auth.hashers import make_password
 from .models import *
 from .enums import *
-from .services.validacao_arquivos import validar_pdf_e_tamanho_seguro
+from .observability import MENSAGEM_ERRO_VALIDACAO, registrar_erro_validacao, sanitizar_para_log
+from .validators import validar_chave_extra_segura, validar_texto_puro_seguro
 
 
 def _evento_avaliacao_contrato(historico):
@@ -28,7 +29,7 @@ class NestedHistoricoRelatorioSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = HistoricoAvaliacaoRelatorio
-        fields = ['id', 'observacoes', 'data_avaliacao', 'veredito', 'avaliador_nome', 'justificativa']
+        fields = ['id', 'nota', 'observacoes', 'data_avaliacao', 'veredito', 'avaliador_nome', 'justificativa']
 
 
 class NestedContratoSerializer(serializers.ModelSerializer):
@@ -52,7 +53,7 @@ class NestedRelatorioSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Relatorio
-        fields = ['id', 'data_upload', 'status', 'fora_do_prazo', 'titulo', 'corpo', 'historico']
+        fields = ['id', 'data_upload', 'status', 'fora_do_prazo', 'form', 'historico']
 
 class EventoHistoricoSerializer(serializers.Serializer):
     data = serializers.CharField()
@@ -188,9 +189,14 @@ class ProcessoSerializer(serializers.ModelSerializer):
 
         for r in obj.relatorio_set.all():
             if r.data_upload:
-                eventos.append({"data": r.data_upload.strftime("%Y-%m-%d"), "evento": f"Relatório '{r.titulo or 'Sem Título'}' enviado"})
+                eventos.append({"data": r.data_upload.strftime("%Y-%m-%d"), "evento": "Relatório de estágio enviado"})
             for h in r.historicoavaliacaorelatorio_set.all():
-                evento_nome = f"Relatório avaliado: {h.veredito} — {h.justificativa}" if h.justificativa else f"Relatório avaliado: {h.veredito}"
+                nota_str = f" (nota {h.nota})" if getattr(h, "nota", None) is not None else ""
+                evento_nome = (
+                    f"Relatório avaliado: {h.veredito}{nota_str} — {h.justificativa}"
+                    if h.justificativa
+                    else f"Relatório avaliado: {h.veredito}{nota_str}"
+                )
                 if h.data_avaliacao:
                     eventos.append({"data": h.data_avaliacao.strftime("%Y-%m-%d"), "evento": evento_nome})
 
@@ -239,9 +245,14 @@ class ProcessoDetailSerializer(serializers.ModelSerializer):
 
         for r in obj.relatorio_set.all():
             if r.data_upload:
-                eventos.append({"data": r.data_upload.strftime("%Y-%m-%d"), "evento": f"Relatório '{r.titulo or 'Sem Título'}' enviado"})
+                eventos.append({"data": r.data_upload.strftime("%Y-%m-%d"), "evento": "Relatório de estágio enviado"})
             for h in r.historicoavaliacaorelatorio_set.all():
-                evento_nome = f"Relatório avaliado: {h.veredito} — {h.justificativa}" if h.justificativa else f"Relatório avaliado: {h.veredito}"
+                nota_str = f" (nota {h.nota})" if getattr(h, "nota", None) is not None else ""
+                evento_nome = (
+                    f"Relatório avaliado: {h.veredito}{nota_str} — {h.justificativa}"
+                    if h.justificativa
+                    else f"Relatório avaliado: {h.veredito}{nota_str}"
+                )
                 if h.data_avaliacao:
                     eventos.append({"data": h.data_avaliacao.strftime("%Y-%m-%d"), "evento": evento_nome})
 
@@ -262,25 +273,174 @@ class ContratoSerializer(serializers.ModelSerializer):
     def create(self, validated_data):
         return Contrato.objects.create(**validated_data)
 
+class TextoOuBooleanoSeguroField(serializers.Field):
+    """
+    Aceita exclusivamente `bool` (checkbox/radio booleano) ou `str` validada contra XSS/scripts.
+    Não faz coerção automática de números, listas ou objetos e não expõe detalhes internos ao cliente.
+    """
+    def to_internal_value(self, data):
+        request = self.context.get("request") if hasattr(self, "context") else None
+        nome_campo = f"form.{self.field_name}" if self.field_name else "form"
+
+        if type(data) is bool:
+            return data
+        if type(data) is str:
+            try:
+                return validar_texto_puro_seguro(data)
+            except DjangoValidationError as erro:
+                codigo = erro.code or "valor_invalido"
+                registrar_erro_validacao(
+                    campo=nome_campo,
+                    codigo=codigo,
+                    detalhe=f"Texto rejeitado (tamanho={len(data)})",
+                    request=request,
+                )
+                raise serializers.ValidationError(MENSAGEM_ERRO_VALIDACAO, code=codigo)
+
+        registrar_erro_validacao(
+            campo=nome_campo,
+            codigo="tipo_invalido",
+            detalhe=f"Tipo não permitido: {type(data).__name__}",
+            request=request,
+        )
+        raise serializers.ValidationError(MENSAGEM_ERRO_VALIDACAO, code="tipo_invalido")
+
+    def to_representation(self, value):
+        return value
+
+
+class ExtrasTextoSeguroField(serializers.Field):
+    """
+    Valida o dicionário `extras` dentro de `form`.
+    Garante tipagem estrita `dict[str, str]`, limite de campos e proteção anti-XSS/script injection
+    tanto nas chaves quanto nos valores. Registra falhas em log interno sem refletir chaves ou regras.
+    """
+    MAX_CAMPOS_EXTRAS = 20
+
+    def to_internal_value(self, data):
+        request = self.context.get("request") if hasattr(self, "context") else None
+
+        if type(data) is not dict:
+            registrar_erro_validacao(
+                campo="form.extras",
+                codigo="tipo_invalido",
+                detalhe=f"Tipo recebido para extras: {type(data).__name__}",
+                request=request,
+            )
+            raise serializers.ValidationError(MENSAGEM_ERRO_VALIDACAO, code="tipo_invalido")
+
+        if len(data) > self.MAX_CAMPOS_EXTRAS:
+            registrar_erro_validacao(
+                campo="form.extras",
+                codigo="limite_campos_excedido",
+                detalhe=f"Quantidade de campos extras excedeu o limite ({len(data)} > {self.MAX_CAMPOS_EXTRAS})",
+                request=request,
+            )
+            raise serializers.ValidationError(MENSAGEM_ERRO_VALIDACAO, code="limite_campos_excedido")
+
+        validado = {}
+        codigos_erro = []
+        for chave, valor in data.items():
+            try:
+                chave_limpa = validar_chave_extra_segura(chave)
+            except DjangoValidationError as erro:
+                codigo = erro.code or "chave_extra_invalida"
+                registrar_erro_validacao(
+                    campo="form.extras",
+                    codigo=codigo,
+                    detalhe=f"Chave extra rejeitada: '{sanitizar_para_log(chave, 64)}'",
+                    request=request,
+                )
+                codigos_erro.append(codigo)
+                continue
+
+            if type(valor) is not str:
+                registrar_erro_validacao(
+                    campo=f"form.extras.{chave_limpa}",
+                    codigo="tipo_invalido",
+                    detalhe=f"Tipo não permitido em campo extra: {type(valor).__name__}",
+                    request=request,
+                )
+                codigos_erro.append("tipo_invalido")
+                continue
+
+            try:
+                validado[chave_limpa] = validar_texto_puro_seguro(valor)
+            except DjangoValidationError as erro:
+                codigo = erro.code or "valor_invalido"
+                registrar_erro_validacao(
+                    campo=f"form.extras.{chave_limpa}",
+                    codigo=codigo,
+                    detalhe=f"Valor extra rejeitado (tamanho={len(valor)})",
+                    request=request,
+                )
+                codigos_erro.append(codigo)
+
+        if codigos_erro:
+            raise serializers.ValidationError(MENSAGEM_ERRO_VALIDACAO, code=codigos_erro[0])
+
+        return validado
+
+    def to_representation(self, value):
+        return value
+
+
+class FormRelatorioSerializer(serializers.Serializer):
+    CAMPOS_PERMITIDOS = frozenset({
+        "atividades",
+        "percepcao_evolucao",
+        "qualidade_orientacao",
+        "bolsa",
+        "extras",
+    })
+
+    atividades = TextoOuBooleanoSeguroField(required=True)
+    percepcao_evolucao = TextoOuBooleanoSeguroField(required=True)
+    qualidade_orientacao = TextoOuBooleanoSeguroField(required=True)
+    bolsa = TextoOuBooleanoSeguroField(required=True)
+    extras = ExtrasTextoSeguroField(required=False, default=dict)
+
+    def to_internal_value(self, data):
+        request = self.context.get("request") if hasattr(self, "context") else None
+
+        if type(data) is not dict:
+            registrar_erro_validacao(
+                campo="form",
+                codigo="tipo_invalido",
+                detalhe=f"Tipo recebido para form: {type(data).__name__}",
+                request=request,
+            )
+            raise serializers.ValidationError(MENSAGEM_ERRO_VALIDACAO, code="tipo_invalido")
+
+        chaves_desconhecidas = set(data.keys()) - self.CAMPOS_PERMITIDOS
+        if chaves_desconhecidas:
+            amostra = [sanitizar_para_log(c, 32) for c in sorted(chaves_desconhecidas, key=str)[:10]]
+            registrar_erro_validacao(
+                campo="form",
+                codigo="campos_nao_permitidos",
+                detalhe=f"Campos desconhecidos enviados na raiz de form: {amostra}",
+                request=request,
+            )
+            raise serializers.ValidationError(MENSAGEM_ERRO_VALIDACAO, code="campos_nao_permitidos")
+
+        return super().to_internal_value(data)
+
+
 class RelatorioSerializer(serializers.ModelSerializer):
+    form = FormRelatorioSerializer(required=True)
+
     class Meta:
         model = Relatorio
         fields = [
-            'processo_id', 'arquivo', 'data_upload',
+            'id', 'processo_id', 'form', 'data_upload',
             'status', 'fora_do_prazo'
         ]
         read_only_fields = ['id', 'data_upload', 'processo_id', 'status', 'fora_do_prazo']
-        extra_kwargs = {'arquivo': {'required': True, 'allow_null': False}}
-
-    def validate_arquivo(self, arquivo):
-        try:
-            validar_pdf_e_tamanho_seguro(arquivo)
-        except DjangoValidationError as erro:
-            raise serializers.ValidationError(erro.messages)
-        return arquivo
 
     def create(self, validated_data):
+        from django.utils import timezone
         validated_data['status'] = StatusRelatorio.AGUARDANDO_VALIDACAO
+        validated_data.setdefault('data_upload', timezone.localdate())
         return Relatorio.objects.create(**validated_data)
 
 class AtualizarContratoSerializer(serializers.ModelSerializer):
@@ -292,18 +452,18 @@ class AtualizarContratoSerializer(serializers.ModelSerializer):
             'assinatura_empresa', 'assinatura_faculdade'
         ]
 
-class AtualizarRelatorioSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = Relatorio
-        fields = ['titulo', 'corpo']
-
 class HistoricoAvaliacaoRelatorioSerializer(serializers.ModelSerializer):
+    nota = serializers.IntegerField(
+        min_value=1,
+        max_value=10,
+        required=True,
+    )
     justificativa = serializers.CharField(required=False, allow_blank=True, default="")
     observacoes = serializers.CharField(required=False, allow_blank=True, default="")
 
     class Meta:
         model = HistoricoAvaliacaoRelatorio
-        fields = ['observacoes', 'data_avaliacao', 'veredito', 'avaliador', 'relatorio_id', 'justificativa']
+        fields = ['observacoes', 'data_avaliacao', 'veredito', 'nota', 'avaliador', 'relatorio_id', 'justificativa']
         # O avaliador é definido pela view a partir do usuário autenticado.
         read_only_fields = ['id', 'data_avaliacao', 'avaliador']
 
@@ -315,16 +475,43 @@ class HistoricoAvaliacaoRelatorioSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
         """
-        Garante as regras de auditoria: se o coordenador decidir por 'REPROVADO',
-        é estritamente necessário fornecer a justificativa para dar transparência ao aluno.
+        Regras de avaliação do Relatório pelo Coordenador:
+        1. Relatórios já avaliados (aprovados/reprovados) não podem ser reavaliados.
+        2. Nota inteira de 1 a 10 sem definir automaticamente o veredito.
+        3. Em caso de 'REPROVADO', a nota deve ser menor que 5 e a justificativa é obrigatória.
         """
+        request = self.context.get("request") if hasattr(self, "context") else None
+        relatorio = attrs.get('relatorio_id')
+        if relatorio and relatorio.status in (StatusRelatorio.APROVADO, StatusRelatorio.REPROVADO):
+            registrar_erro_validacao(
+                campo="relatorio_id",
+                codigo="relatorio_ja_avaliado",
+                detalhe=f"Tentativa de reavaliar relatório id={relatorio.id} (status={relatorio.status})",
+                request=request,
+            )
+            raise serializers.ValidationError(MENSAGEM_ERRO_VALIDACAO, code="relatorio_ja_avaliado")
+
         veredito = attrs.get('veredito')
+        nota = attrs.get('nota')
         justificativa = attrs.get('justificativa', '')
+
         if veredito == Veredito.REPROVADO:
-            if not justificativa or not str(justificativa).strip():
-                raise serializers.ValidationError(
-                    {"justificativa": "A justificativa é obrigatória em caso de reprovação."}
+            if nota is not None and nota >= 5:
+                registrar_erro_validacao(
+                    campo="nota",
+                    codigo="nota_incompativel_reprovacao",
+                    detalhe=f"Reprovação exige nota < 5 (recebido nota={nota})",
+                    request=request,
                 )
+                raise serializers.ValidationError(MENSAGEM_ERRO_VALIDACAO, code="nota_incompativel_reprovacao")
+            if not justificativa or not str(justificativa).strip():
+                registrar_erro_validacao(
+                    campo="justificativa",
+                    codigo="justificativa_obrigatoria",
+                    detalhe="Reprovação enviada sem justificativa preenchida",
+                    request=request,
+                )
+                raise serializers.ValidationError(MENSAGEM_ERRO_VALIDACAO, code="justificativa_obrigatoria")
         return attrs
 
 class HistoricoAvaliacaoContratoSerializer(serializers.ModelSerializer):
@@ -392,6 +579,7 @@ class MeuHistoricoSerializer(serializers.Serializer):
     nome_empresa = serializers.CharField()
     data_avaliacao = serializers.DateTimeField()
     veredito = serializers.CharField()
+    nota = serializers.IntegerField(allow_null=True, required=False)
     observacoes = serializers.CharField()
     justificativa = serializers.CharField(allow_blank=True)
 

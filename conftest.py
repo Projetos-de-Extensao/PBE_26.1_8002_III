@@ -223,10 +223,15 @@ def contrato(processo):
 @pytest.fixture
 def relatorio(processo):
     """Cria um Relatorio (depende de Processo via FK)."""
-    arquivo_fake = SimpleUploadedFile("relatorio.pdf", b"conteudo fake", content_type="application/pdf")
     return Relatorio.objects.create(
         processo_id=processo,
-        arquivo=arquivo_fake,
+        form={
+            "atividades": "Desenvolvimento de APIs REST em Django.",
+            "percepcao_evolucao": "Ótima evolução técnica.",
+            "qualidade_orientacao": "Boa",
+            "bolsa": True,
+            "extras": {},
+        },
         data_upload=date(2026, 5, 15),
         status=StatusRelatorio.PENDENTE,
     )
@@ -240,6 +245,7 @@ def historico_avaliacao_relatorio(coordenador, relatorio):
     return HistoricoAvaliacaoRelatorio.objects.create(
         observacoes="Relatório dentro dos padrões.",
         veredito=Veredito.APROVADO,
+        nota=9,
         avaliador=coordenador,
         relatorio_id=relatorio,
     )

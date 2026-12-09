@@ -444,10 +444,11 @@ class AvaliarContratoAPIView(APIView):
 
 class UploadRelatorio(APIView):
     permission_classes = [IsAluno]
+    ocultar_detalhes_validacao = True
 
     @extend_schema(
-        summary="Upload de Relatório de Estágio",
-        description="Permite que alunos enviem relatórios de estágio e notifica a coordenação sobre novos envios.", 
+        summary="Envio de Relatório de Estágio (Formulário JSON)",
+        description="Permite que alunos enviem o formulário estruturado de relatório de estágio e notifica a coordenação.",
         request=RelatorioSerializer,
         responses={201: RelatorioSerializer}
     )
@@ -470,7 +471,7 @@ class UploadRelatorio(APIView):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        serializer = RelatorioSerializer(data=request.data)
+        serializer = RelatorioSerializer(data=request.data, context={"request": request})
         serializer.is_valid(raise_exception=True)
         relatorio = serializer.save(processo_id=processo)
         auditoria.registrar(request, RegistroAuditoria.Acao.RELATORIO_ENVIADO, relatorio)
@@ -492,15 +493,18 @@ class UploadRelatorio(APIView):
             nome_aluno=aluno.nome, 
             nome_documento="Relatório de Estágio"
         )
-        import sys
-        if 'pytest' not in sys.modules and FeatureFlag.objects.is_active("async_report_ai"):
-            from core.tasks import processarRelatorioComIa
-            enfileirar(processarRelatorioComIa, relatorio.id)
-            
-        return Response({"detail": "Relatório enviado e coordenação notificada."}, status=status.HTTP_201_CREATED)
+
+        return Response(
+            {
+                "detail": "Relatório enviado e coordenação notificada.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_201_CREATED,
+        )
 
 class AvaliarRelatorioAPIView(APIView):
-    permission_classes = [IsCoordenador] 
+    permission_classes = [IsCoordenador]
+    ocultar_detalhes_validacao = True
 
     @extend_schema(
         summary="Avaliação de Relatório de Estágio",
@@ -509,7 +513,14 @@ class AvaliarRelatorioAPIView(APIView):
         responses={201: HistoricoAvaliacaoRelatorioSerializer}
     )
     def post(self, request, *args, **kwargs):
-        serializer = HistoricoAvaliacaoRelatorioSerializer(data=request.data)
+        # Checagem BOLA antecipada: impede vazar estado de relatórios de outras áreas via erros de validação.
+        relatorio_id_raw = request.data.get('relatorio_id')
+        if relatorio_id_raw is not None:
+            relatorio_alvo = Relatorio.objects.filter(pk=parse_id(relatorio_id_raw, 'relatorio_id')).first()
+            if relatorio_alvo is not None:
+                get_processo_seguro(relatorio_alvo.processo_id_id, request.user)
+
+        serializer = HistoricoAvaliacaoRelatorioSerializer(data=request.data, context={"request": request})
         serializer.is_valid(raise_exception=True)
 
         relatorio = serializer.validated_data['relatorio_id']
@@ -518,7 +529,13 @@ class AvaliarRelatorioAPIView(APIView):
 
         # O avaliador é sempre o usuário autenticado (não pode ser forjado no corpo da requisição).
         avaliacao = serializer.save(avaliador=perfil_coordenador(request.user))
-        auditoria.registrar(request, RegistroAuditoria.Acao.RELATORIO_AVALIADO, relatorio, veredito=avaliacao.veredito)
+        auditoria.registrar(
+            request,
+            RegistroAuditoria.Acao.RELATORIO_AVALIADO,
+            relatorio,
+            veredito=avaliacao.veredito,
+            nota=avaliacao.nota,
+        )
 
         processo = relatorio.processo_id
         if avaliacao.veredito == Veredito.APROVADO:
@@ -677,34 +694,6 @@ class AtualizarContratoAPIView(APIView):
 
         return Response(serializer.data, status=status.HTTP_200_OK)
 
-class AtualizarRelatorioAPIView(APIView):
-    """
-    Endpoint para o Coordenador atualizar dados de um relatório de estágio já enviado.
-    Dispara o processamento com inteligência artificial para avaliar o relatório após a alteração.
-    """
-    permission_classes = [IsCoordenador]
-
-    @extend_schema(
-        request=AtualizarRelatorioSerializer,
-        responses={200: AtualizarRelatorioSerializer}
-    )
-    def patch(self, request, id, *args, **kwargs):
-        processo = get_processo_seguro(id, request.user)
-        relatorio = processo.relatorio_set.last()
-        if not relatorio:
-            return Response({"detail": "Relatório não encontrado."}, status=status.HTTP_404_NOT_FOUND)
-
-        serializer = AtualizarRelatorioSerializer(relatorio, data=request.data, partial=True)
-        serializer.is_valid(raise_exception=True)
-        serializer.save()
-        auditoria.registrar(request, RegistroAuditoria.Acao.RELATORIO_ALTERADO, relatorio, campos=sorted(request.data.keys()))
-
-        if FeatureFlag.objects.is_active("report_evaluation_ai"):
-            from core.tasks import avaliarRelatorioComIa
-            enfileirar(avaliarRelatorioComIa, relatorio.id)
-
-        return Response(serializer.data, status=status.HTTP_200_OK)
-
 class AlunoGradeAPIView(APIView):
     permission_classes = [IsAluno]
 
@@ -823,6 +812,7 @@ class MeuHistoricoAPIView(APIView):
                 'nome_empresa': serializers.CharField(),
                 'data_avaliacao': serializers.DateTimeField(),
                 'veredito': serializers.CharField(),
+                'nota': serializers.IntegerField(allow_null=True),
                 'observacoes': serializers.CharField(),
                 'justificativa': serializers.CharField(),
             },
@@ -860,6 +850,7 @@ class MeuHistoricoAPIView(APIView):
                         'nome_empresa': processo.nome_empresa,
                         'data_avaliacao': h.data_avaliacao,
                         'veredito': h.veredito,
+                        'nota': None,
                         'observacoes': h.observacoes,
                         'justificativa': h.justificativa or '',
                     })
@@ -886,6 +877,7 @@ class MeuHistoricoAPIView(APIView):
                         'nome_empresa': processo.nome_empresa,
                         'data_avaliacao': h.data_avaliacao,
                         'veredito': h.veredito,
+                        'nota': h.nota,
                         'observacoes': h.observacoes,
                         'justificativa': h.justificativa or '',
                     })
