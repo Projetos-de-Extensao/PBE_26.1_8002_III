@@ -170,7 +170,7 @@ STORAGES = {
 }
 
 # ── Arquivos (contratos, relatórios e exportações) ──────────────────────────
-# Em produção os PDFs ficam num bucket S3 privado (Supabase Storage, AWS S3, MinIO...).
+# Em produção os PDFs ficam num bucket S3 privado (Supabase Storage, AWS S3 ou compatível).
 # A API nunca transmite os bytes: ela gera um link temporário assinado e o navegador
 # baixa direto do bucket, sem ocupar os processos da API.
 # Sem STORAGE_BUCKET, os arquivos ficam em MEDIA_ROOT (uso local).
@@ -194,7 +194,7 @@ if STORAGE_BUCKET:
             'querystring_expire': STORAGE_LINK_EXPIRA,
             'file_overwrite': False,
             'signature_version': 's3v4',
-            # Supabase Storage e MinIO usam endereçamento por caminho.
+            # Supabase Storage e buckets locais usam endereçamento por caminho.
             'addressing_style': os.environ.get('STORAGE_ADDRESSING_STYLE', 'path'),
             # URL pública do bucket para os links (útil quando o endpoint interno é outro, ex.: Docker).
             'custom_domain': None,

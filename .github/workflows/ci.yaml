@@ -68,15 +68,19 @@ jobs:
       STORAGE_BUCKET: ibintern-testes
       STORAGE_ENDPOINT_URL: http://localhost:9000
       STORAGE_REGION: us-east-1
-      STORAGE_ACCESS_KEY: minioadmin
-      STORAGE_SECRET_KEY: minioadmin
+      STORAGE_ACCESS_KEY: ibinternlocal
+      STORAGE_SECRET_KEY: ibinternlocal
 
     steps:
       - name: Baixa o código
         uses: actions/checkout@v4
 
-      - name: Sobe o MinIO (bucket S3 local)
-        run: docker run -d --name minio -p 9000:9000 -e MINIO_ROOT_USER=minioadmin -e MINIO_ROOT_PASSWORD=minioadmin minio/minio:latest server /data
+      - name: Sobe um bucket S3 local (RustFS)
+        run: >-
+          docker run -d --name s3 -p 9000:9000
+          -e RUSTFS_VOLUMES=/data -e RUSTFS_ADDRESS=0.0.0.0:9000
+          -e RUSTFS_ACCESS_KEY=ibinternlocal -e RUSTFS_SECRET_KEY=ibinternlocal
+          rustfs/rustfs:1.0.7
 
       - name: Instala Python e uv
         uses: astral-sh/setup-uv@v5

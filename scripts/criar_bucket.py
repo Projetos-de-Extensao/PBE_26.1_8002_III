@@ -2,7 +2,7 @@
 Cria o bucket privado de arquivos, se ainda não existir.
 
 Usa as mesmas variáveis da API: STORAGE_BUCKET, STORAGE_ENDPOINT_URL, STORAGE_REGION,
-STORAGE_ACCESS_KEY e STORAGE_SECRET_KEY. Útil no Docker local e no CI (MinIO).
+STORAGE_ACCESS_KEY e STORAGE_SECRET_KEY. Útil no Docker local e no CI (bucket S3 local).
 No Supabase, crie o bucket pelo painel (Storage → New bucket, sem acesso público).
 
     python scripts/criar_bucket.py
@@ -27,7 +27,7 @@ def main() -> int:
         aws_access_key_id=os.environ.get("STORAGE_ACCESS_KEY"),
         aws_secret_access_key=os.environ.get("STORAGE_SECRET_KEY"),
     )
-    for tentativa in range(30):  # o MinIO pode levar alguns segundos para subir
+    for tentativa in range(30):  # o serviço pode levar alguns segundos para subir
         try:
             s3.head_bucket(Bucket=bucket)
             print(f"Bucket '{bucket}' já existe.")

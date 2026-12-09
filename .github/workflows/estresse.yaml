@@ -1,4 +1,5 @@
-# Teste de estresse: sobe a API como em produção (gunicorn + PostgreSQL + Redis + bucket)
+# Teste de estresse: sobe a API como em produção (gunicorn + PostgreSQL + Redis + bucket S3
+# local, o RustFS)
 # e aumenta o número de usuários simultâneos em etapas até ela quebrar.
 #
 # Rode pela aba Actions → "Teste de estresse" → Run workflow. O resultado aparece no

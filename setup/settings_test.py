@@ -9,7 +9,7 @@ from .settings import *  # noqa: E402,F401,F403
 
 # Testes de unidade: SQLite em memória e arquivos em memória.
 # Testes de integração (CI): TEST_DATABASE_URL aponta para um PostgreSQL de verdade e
-# STORAGE_BUCKET para um bucket S3 (MinIO); nesse caso as configurações reais são usadas.
+# STORAGE_BUCKET para um bucket S3 (ex.: o local do CI); nesse caso as configurações reais são usadas.
 if os.environ.get("TEST_DATABASE_URL"):
     import dj_database_url
     DATABASES = {"default": dj_database_url.parse(os.environ["TEST_DATABASE_URL"])}

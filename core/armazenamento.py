@@ -31,7 +31,7 @@ def armazenamento_remoto() -> bool:
 def _storage_para_links():
     """
     Storage usado só para assinar links. Quando a API fala com o bucket por um endereço
-    interno (ex.: http://minio:9000 no Docker), o link precisa ser assinado com o endereço
+    interno (ex.: http://s3:9000 no Docker), o link precisa ser assinado com o endereço
     que o navegador enxerga (STORAGE_PUBLIC_ENDPOINT_URL).
     """
     publico = getattr(settings, "STORAGE_PUBLIC_ENDPOINT_URL", "")

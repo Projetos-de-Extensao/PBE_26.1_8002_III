@@ -128,7 +128,7 @@ docker compose --profile front up --build   # API + front (usa ../ibintern ou FR
 | Front-end (com `--profile front`) | http://localhost:5173 |
 | API / Swagger | http://localhost:8000/api/docs/ |
 | RabbitMQ | http://localhost:15672 (guest / guest) |
-| MinIO (bucket dos PDFs) | http://localhost:9001 (minioadmin / minioadmin) |
+| Bucket S3 local (RustFS) | http://localhost:9001 (ibinternlocal / ibinternlocal) |
 
 O banco é populado automaticamente com usuários de teste (senha `senha123`):
 
@@ -168,7 +168,7 @@ python scripts/teste_carga.py --help      # teste de carga e de estresse (--estr
 O GitHub Actions roda, em todo push e pull request para `main` e `develop`:
 
 - os testes da API e o `check --deploy`;
-- **integração:** a mesma suíte contra PostgreSQL, Redis e um bucket S3 (MinIO) reais;
+- **integração:** a mesma suíte contra PostgreSQL, Redis e um bucket S3 local (RustFS) reais;
 - a API no Docker em configuração de produção, com migrations num banco limpo e teste de carga.
 
 O **teste de estresse** (aumenta os usuários em etapas até a API quebrar) roda pela aba Actions → *Teste de estresse*. Os testes do front — inclusive os de ponta a ponta, que sobem esta API — rodam no repositório do front.
@@ -185,7 +185,7 @@ uv run mkdocs serve
 
 - **Logs:** uma linha por requisição (JSON em produção) com `request_id`, usuário, rota, status e tempo. CPF, e-mail e tokens são mascarados. O código da requisição aparece para o usuário em caso de erro.
 - **Auditoria:** login, envios, avaliações, downloads e exportações ficam registrados no banco (Django Admin → Registros de auditoria).
-- **Arquivos:** os PDFs ficam num bucket privado (Supabase Storage, S3 ou MinIO) e são baixados por link temporário, direto do bucket, sem passar pela API. Exportações (CSV e ZIP) são geradas em segundo plano pelo Celery e ficam disponíveis por 24 horas.
+- **Arquivos:** os PDFs ficam num bucket privado (Supabase Storage, AWS S3 ou qualquer serviço compatível) e são baixados por link temporário, direto do bucket, sem passar pela API. Exportações (CSV e ZIP) são geradas em segundo plano pelo Celery e ficam disponíveis por 24 horas.
 - **Erros:** a API responde só `400`, `401`, `404`, `409` e `429`, sempre com mensagem genérica (sem permissão também é `404`). O detalhe fica no log, ligado ao `request_id`.
 - **Cache:** Redis (`REDIS_URL`) para os indicadores do dashboard, o limite de requisições e as feature flags; o cache é invalidado a cada alteração nos dados.
 - **LGPD:** aceite dos termos com data e versão, página `/privacidade`, exportação dos dados do titular em *Meu perfil*, e CPF/e-mail removidos antes do envio ao Gemini.
