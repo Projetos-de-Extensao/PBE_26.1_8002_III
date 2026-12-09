@@ -256,4 +256,12 @@ class TestDownloadContrato:
 
         response = api_client.get(f"/contrato/{contrato.id}/download/")
         assert response.status_code == status.HTTP_200_OK
-        assert api_client.get(response.data["url"]).status_code == status.HTTP_404_NOT_FOUND
+        from core.armazenamento import armazenamento_remoto
+        if armazenamento_remoto():
+            import urllib.error
+            import urllib.request
+            with pytest.raises(urllib.error.HTTPError) as erro:
+                urllib.request.urlopen(response.data["url"], timeout=10)
+            assert erro.value.code == 404
+        else:
+            assert api_client.get(response.data["url"]).status_code == status.HTTP_404_NOT_FOUND

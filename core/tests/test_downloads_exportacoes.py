@@ -21,9 +21,32 @@ def _cliente(perfil):
     return client
 
 
+from core.armazenamento import armazenamento_remoto
+
+# Alguns testes valem só para o modo local (link assinado pela própria API).
+somente_local = pytest.mark.skipif(armazenamento_remoto(), reason="só no modo sem bucket")
+
+
 def _baixar(client, url):
+    """Abre o link: no modo local é uma rota da API; com bucket, é uma URL do S3."""
+    if armazenamento_remoto():
+        import urllib.error
+        import urllib.request
+        try:
+            with urllib.request.urlopen(url, timeout=10) as resp:
+                return resp.status, resp.read()
+        except urllib.error.HTTPError as erro:
+            return erro.code, b""
     resp = client.get(url)
     return resp.status_code, b"".join(resp.streaming_content) if resp.status_code == 200 else b""
+
+
+def _cabecalho_disposicao(url):
+    if armazenamento_remoto():
+        import urllib.request
+        with urllib.request.urlopen(url, timeout=10) as resp:
+            return resp.headers.get("Content-Disposition", "")
+    return APIClient().get(url)["Content-Disposition"]
 
 
 @pytest.fixture
@@ -62,13 +85,18 @@ class TestDownloadPorLink:
 
     def test_modo_inline_para_pre_visualizacao(self, secretaria, contrato_pdf):
         url = _cliente(secretaria).get(f"/contrato/{contrato_pdf.id}/download/?modo=inline").data["url"]
-        resp = APIClient().get(url)
-        assert resp["Content-Disposition"].startswith("inline")
+        assert _cabecalho_disposicao(url).startswith("inline")
 
     def test_link_adulterado_nao_funciona(self, aluno, contrato_pdf):
         url = _cliente(aluno).get(f"/contrato/{contrato_pdf.id}/download/").data["url"]
-        assert APIClient().get(url[:-3] + "abc/").status_code == 404
+        if armazenamento_remoto():
+            # Assinatura do S3 alterada: o bucket recusa.
+            adulterado = url.replace("X-Amz-Signature=", "X-Amz-Signature=0")
+            assert _baixar(None, adulterado)[0] in (400, 403)
+        else:
+            assert APIClient().get(url[:-3] + "abc/").status_code == 404
 
+    @somente_local
     def test_link_expira(self, aluno, contrato_pdf, settings):
         url = _cliente(aluno).get(f"/contrato/{contrato_pdf.id}/download/").data["url"]
         settings.STORAGE_LINK_EXPIRA = -1
@@ -87,6 +115,7 @@ class TestDownloadPorLink:
         status, conteudo = _baixar(APIClient(), resp.data["url"])
         assert status == 200 and conteudo == PDF
 
+    @somente_local
     def test_token_do_link_nao_aparece_no_log(self, aluno, contrato_pdf, caplog):
         import logging
         url = _cliente(aluno).get(f"/contrato/{contrato_pdf.id}/download/").data["url"]
