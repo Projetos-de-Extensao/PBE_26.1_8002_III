@@ -128,6 +128,7 @@ docker compose --profile front up --build   # API + front (usa ../ibintern ou FR
 | Front-end (com `--profile front`) | http://localhost:5173 |
 | API / Swagger | http://localhost:8000/api/docs/ |
 | RabbitMQ | http://localhost:15672 (guest / guest) |
+| MinIO (bucket dos PDFs) | http://localhost:9001 (minioadmin / minioadmin) |
 
 O banco é populado automaticamente com usuários de teste (senha `senha123`):
 
@@ -161,10 +162,16 @@ uv run celery -A setup worker -l info     # (outro terminal, se CELERY_TASK_ALWA
 
 ```bash
 uv run pytest                             # testes da API
-python scripts/teste_carga.py --help      # teste de carga
+python scripts/teste_carga.py --help      # teste de carga e de estresse (--estresse)
 ```
 
-O GitHub Actions roda os testes da API, `check --deploy`, as migrations num PostgreSQL limpo (Docker) e o teste de carga em todo push e pull request para `main` e `develop`. Os testes do front — inclusive os de ponta a ponta, que sobem esta API — rodam no repositório do front.
+O GitHub Actions roda, em todo push e pull request para `main` e `develop`:
+
+- os testes da API e o `check --deploy`;
+- **integração:** a mesma suíte contra PostgreSQL, Redis e um bucket S3 (MinIO) reais;
+- a API no Docker em configuração de produção, com migrations num banco limpo e teste de carga.
+
+O **teste de estresse** (aumenta os usuários em etapas até a API quebrar) roda pela aba Actions → *Teste de estresse*. Os testes do front — inclusive os de ponta a ponta, que sobem esta API — rodam no repositório do front.
 
 ### Documentação (MkDocs)
 
@@ -178,6 +185,8 @@ uv run mkdocs serve
 
 - **Logs:** uma linha por requisição (JSON em produção) com `request_id`, usuário, rota, status e tempo. CPF, e-mail e tokens são mascarados. O código da requisição aparece para o usuário em caso de erro.
 - **Auditoria:** login, envios, avaliações, downloads e exportações ficam registrados no banco (Django Admin → Registros de auditoria).
+- **Arquivos:** os PDFs ficam num bucket privado (Supabase Storage, S3 ou MinIO) e são baixados por link temporário, direto do bucket, sem passar pela API. Exportações (CSV e ZIP) são geradas em segundo plano pelo Celery e ficam disponíveis por 24 horas.
+- **Erros:** a API responde só `400`, `401`, `404`, `409` e `429`, sempre com mensagem genérica (sem permissão também é `404`). O detalhe fica no log, ligado ao `request_id`.
 - **Cache:** Redis (`REDIS_URL`) para os indicadores do dashboard, o limite de requisições e as feature flags; o cache é invalidado a cada alteração nos dados.
 - **LGPD:** aceite dos termos com data e versão, página `/privacidade`, exportação dos dados do titular em *Meu perfil*, e CPF/e-mail removidos antes do envio ao Gemini.
 
@@ -190,5 +199,9 @@ Detalhes e pendências que dependem da instituição: [docs/Transicao/operacao_l
 - **API (Render):** build command `./build.sh`; start command `gunicorn setup.wsgi:application --bind 0.0.0.0:$PORT`; health check `/saude/`.
   Variáveis obrigatórias: `DJANGO_SECRET_KEY`, `DEBUG=False`, `ALLOWED_HOSTS`, `DATABASE_URL`, `CORS_ALLOWED_ORIGINS` (URL do front) e `GEMINI_API_KEY`.
   Recomendadas para pico de acesso: `REDIS_URL` e `WEB_CONCURRENCY`; com o pooler do Supabase (porta 6543), `DB_TRANSACTION_POOLER=True`.
+  **Arquivos:** crie um bucket **privado** no Supabase (Storage → New bucket) e defina `STORAGE_BUCKET`, `STORAGE_ENDPOINT_URL`, `STORAGE_REGION`, `STORAGE_ACCESS_KEY` e `STORAGE_SECRET_KEY` (Project Settings → Storage → S3 Connection).
+  **Segurança:** `ADMIN_URL` com um caminho difícil de adivinhar e `NUM_PROXIES=1` (proxy do Render).
+  **Worker do Celery** (Background Worker no Render: `celery -A setup worker -l info`) com `CELERY_TASK_ALWAYS_EAGER=False` e `CELERY_BROKER_URL` (o Redis serve): sem ele, e-mails e exportações rodam dentro da requisição.
+  **Cron Job** de hora em hora: `python manage.py limpar_exportacoes` (apaga exportações vencidas).
 - **Imagem Docker da API:** o `Dockerfile` roda `migrate` e `gunicorn` (com arquivos estáticos servidos pelo WhiteNoise).
 - **Front-end:** deploy feito pelo [repositório do front](https://github.com/meus-projetos-com-lovable/ibintern). Na API, inclua a URL pública do front em `CORS_ALLOWED_ORIGINS` e em `FRONTEND_URL` (usado no link de redefinição de senha).

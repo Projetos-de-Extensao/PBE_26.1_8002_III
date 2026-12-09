@@ -58,6 +58,24 @@ python scripts/teste_carga.py --url http://localhost:8000 --usuarios 50 --duraca
 
 `GET /saude/` responde 200 quando banco e cache estão funcionando e 503 caso contrário. Configure-o como *health check* no Render.
 
+## Segurança da API
+
+- **Respostas de erro genéricas:** a API só devolve `400 Requisição inválida`, `401 Não autenticado`, `404 Não encontrado`, `409 Conflito` e `429`. Sem permissão e método não permitido também viram `404`, para não confirmar que um registro existe. Não se informa se um dado é duplicado, qual campo falhou ou se a conta existe; o detalhe vai para o log com o `request_id`. Só passam códigos de fluxo de conta que o front precisa (`primeiro_acesso`, `account_locked`, `weak_password`, `link_invalido`).
+- **Sessões:** os tokens levam a "versão da sessão", derivada da senha. Trocar ou redefinir a senha encerra todas as sessões; aluno desativado perde o acesso na hora.
+- **Escopo da Coordenação:** só vê e altera alunos e processos da própria área, e recebe a mesma resposta para aluno de outra área e matrícula inexistente.
+- **Campos protegidos:** status, aluno e responsáveis de um processo só mudam pelos fluxos de avaliação; senha e aceite da LGPD não podem ser definidos pela equipe.
+- **Arquivos:** bucket privado; links temporários (5 min por padrão) gerados só para quem tem acesso e registrados na auditoria; caminhos sem dados do aluno.
+- **Limites:** throttling por IP e por usuário (IP real atrás do proxy via `NUM_PROXIES`), bloqueio de login por matrícula após 5 erros, corpo de requisição até 6 MB, até 3 exportações em andamento e 10 por dia por pessoa.
+- **Produção:** documentação da API fechada (`API_DOCS_PUBLICAS`), admin em caminho configurável (`ADMIN_URL`), API só em JSON, cabeçalhos de segurança (HSTS, nosniff, X-Frame-Options) também nas respostas de erro. O `check --deploy` avisa se o admin estiver em `/admin/` ou o Celery sem worker.
+
+### Teste de estresse
+
+Aba Actions → *Teste de estresse* → Run workflow. A API sobe no Docker em configuração de produção e o script dobra os usuários simultâneos por etapa (25, 50, 100...) até os erros passarem de 1% ou o p95 passar de 2 s. O resumo da execução mostra até onde ela aguentou. Localmente:
+
+```bash
+python scripts/teste_carga.py --url http://localhost:8000 --estresse --max-usuarios 800
+```
+
 ## LGPD
 
 ### O que está implementado
