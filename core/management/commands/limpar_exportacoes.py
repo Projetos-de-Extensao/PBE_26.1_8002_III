@@ -1,0 +1,22 @@
+"""
+Apaga do armazenamento os arquivos de exportações vencidas.
+
+Agende para rodar periodicamente (ex.: Cron Job do Render a cada hora):
+    python manage.py limpar_exportacoes
+"""
+from django.core.management.base import BaseCommand
+from django.utils import timezone
+
+from core.exportacoes import expirar
+from core.models import Exportacao
+
+
+class Command(BaseCommand):
+    help = "Apaga os arquivos de exportações vencidas."
+
+    def handle(self, *args, **options):
+        vencidas = Exportacao.objects.filter(
+            status=Exportacao.Status.CONCLUIDA, expira_em__lte=timezone.now()
+        )
+        total = sum(1 for exportacao in vencidas.iterator() if expirar(exportacao))
+        self.stdout.write(f"{total} exportação(ões) expirada(s).")

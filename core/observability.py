@@ -34,6 +34,8 @@ def get_request_id() -> str:
 # ── Máscara de dados pessoais ────────────────────────────────────────────────
 
 _PADROES_SENSIVEIS = [
+    # Token de link assinado de download (vale como credencial enquanto não expira)
+    (re.compile(r"/arquivos/[^/\s]+/"), "/arquivos/[token]/"),
     # JWT (três blocos base64url separados por ponto)
     (re.compile(r"\beyJ[\w-]+\.[\w-]+\.[\w-]+\b"), "[token]"),
     # CPF formatado ou só dígitos (11 dígitos isolados; CNPJ tem 14 e não casa)
@@ -138,16 +140,17 @@ class RequestLogMiddleware:
             )
             token_req = _request_id.set(request_id)
             _user_id.set(str(user_id) if user_id else "-")
+            caminho = mascarar(request.path)
             logger_requisicoes.log(
                 nivel,
                 "%s %s %s %sms",
                 request.method,
-                request.path,
+                caminho,
                 response.status_code,
                 duracao_ms,
                 extra={
                     "method": request.method,
-                    "path": request.path,
+                    "path": caminho,
                     "status": response.status_code,
                     "duration_ms": duracao_ms,
                     "ip": _ip_cliente(request),

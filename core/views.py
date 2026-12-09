@@ -2,7 +2,7 @@ import os
 from django.shortcuts import get_object_or_404
 from django.db import IntegrityError
 from django.db.models import Prefetch
-from django.http import FileResponse, Http404
+from django.http import Http404
 from rest_framework.response import Response
 from rest_framework.pagination import PageNumberPagination
 from rest_framework import status, serializers
@@ -16,6 +16,7 @@ from .permissions import IsSecretaria, IsAluno, IsCoordenador, perfil_aluno, per
 from .services.email_service import EmailNotificationService
 from . import auditoria
 from .transacoes import enfileirar
+from .armazenamento import gerar_link
 from .models import RegistroAuditoria
 from core.enums import Veredito, StatusContrato, StatusRelatorio, StatusProcesso
 from rest_framework.exceptions import PermissionDenied
@@ -615,40 +616,82 @@ class HorariosAPIView(APIView):
         serializer = HorariosSerializer(horarios, many=True)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
+LinkDownloadSerializer = inline_serializer(
+    name='LinkDownload',
+    fields={
+        'url': serializers.CharField(help_text="Link temporário para baixar ou abrir o PDF"),
+        'expira_em': serializers.DateTimeField(),
+    },
+)
+PARAMETRO_MODO = OpenApiParameter(
+    name='modo',
+    description='"inline" abre no navegador (pré-visualização); padrão: baixar.',
+    required=False,
+    type=str,
+)
+
+
+def _modo_download(request):
+    return "inline" if request.query_params.get('modo') == 'inline' else "attachment"
+
+
 class DownloadContratoAPIView(APIView):
-    # UC-06: fazer_download
+    """
+    UC-06: fazer_download.
+    Devolve um link temporário (padrão 5 min) para o PDF do contrato. Os bytes saem do
+    bucket direto para o navegador: o download não ocupa a API.
+    Acesso: o aluno dono do processo ou a Secretaria.
+    """
     permission_classes = [IsAluno | IsSecretaria]
 
     @extend_schema(
-        summary="Download de Contrato de Estágio",
-        description="Retorna o arquivo PDF do contrato. Acesso protegido para o dono do processo ou secretaria.",
-        responses={200: OpenApiTypes.BINARY}
+        summary="Link para baixar o contrato",
+        parameters=[PARAMETRO_MODO],
+        responses={200: LinkDownloadSerializer},
     )
     def get(self, request, id, *args, **kwargs):
-        if hasattr(request.user, 'coordenador') and not hasattr(request.user, 'secretaria'):
-            return Response({"detail": "Coordenadores não têm permissão para baixar contratos."}, status=status.HTTP_403_FORBIDDEN)
-        contrato = get_object_or_404(Contrato.objects.select_related('processoId__aluno'), id=id)
-        processo = contrato.processoId
-        
-        # Validação de permissão (Aluno só baixa o dele)
-        if not is_user_staff(request.user):
-            try:
-                aluno = perfil_aluno(request.user)
-                if processo.aluno != aluno:
-                    return Response({"detail": "Você não tem permissão para baixar este contrato."}, status=status.HTTP_403_FORBIDDEN)
-            except Aluno.DoesNotExist:
-                return Response({"detail": "Usuário não autorizado."}, status=status.HTTP_403_FORBIDDEN)
-                
+        if is_coordenador_restrito(request.user):
+            raise Http404
+        contrato = get_object_or_404(Contrato.objects.select_related('processoId__aluno'), id=parse_id(id, 'id'))
+        if not is_user_staff(request.user) and contrato.processoId.aluno_id != request.user.pk:
+            raise Http404
         if not contrato.arquivo:
-            raise Http404("Arquivo não encontrado.")
-            
-        try:
-            arquivo_open = contrato.arquivo.open('rb')
-        except (FileNotFoundError, ValueError):
-            raise Http404("Arquivo físico não encontrado no servidor.")
-            
+            raise Http404
+
+        link = gerar_link(
+            contrato.arquivo, f"contrato-{contrato.id}.pdf", modo=_modo_download(request), request=request
+        )
         auditoria.registrar(request, RegistroAuditoria.Acao.CONTRATO_BAIXADO, contrato)
-        return FileResponse(arquivo_open, as_attachment=True, filename=os.path.basename(contrato.arquivo.name))
+        return Response(link, status=status.HTTP_200_OK)
+
+
+class DownloadRelatorioAPIView(APIView):
+    """
+    Link temporário para o PDF do relatório. Acesso: o aluno dono, a Secretaria
+    e a Coordenação da área do curso do aluno.
+    """
+    permission_classes = [IsAluno | IsSecretaria | IsCoordenador]
+
+    @extend_schema(
+        summary="Link para baixar o relatório",
+        parameters=[PARAMETRO_MODO],
+        responses={200: LinkDownloadSerializer},
+    )
+    def get(self, request, id, *args, **kwargs):
+        relatorio = get_object_or_404(
+            Relatorio.objects.select_related('processo_id__aluno__curso__areaId'), id=parse_id(id, 'id')
+        )
+        # Mesma regra de acesso do processo (dono, Secretaria ou Coordenação da área).
+        get_processo_seguro(relatorio.processo_id_id, request.user)
+        if not relatorio.arquivo:
+            raise Http404
+
+        link = gerar_link(
+            relatorio.arquivo, f"relatorio-{relatorio.id}.pdf", modo=_modo_download(request), request=request
+        )
+        auditoria.registrar(request, RegistroAuditoria.Acao.RELATORIO_BAIXADO, relatorio)
+        return Response(link, status=status.HTTP_200_OK)
+
 
 class AtualizarContratoAPIView(APIView):
     """

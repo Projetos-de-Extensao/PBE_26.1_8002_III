@@ -54,8 +54,7 @@ class TestPostProcesso:
         resp = api_client.post('/processo/', payload)
         
         assert resp.status_code == 400
-        assert "status" in resp.data
-        assert "O aluno já tem processos em aberto" in resp.data["status"]
+        assert resp.data == {"detail": "Requisição inválida."}
 
 
 @pytest.mark.django_db
@@ -108,7 +107,7 @@ class TestPatchProcesso:
         }
         response = api_client.patch('/processo/', payload)
         assert response.status_code == 400
-        assert response.data["detail"] == "Id não informado"
+        assert response.data == {"detail": "Requisição inválida."}
 
     def test_atualizar_processo_mesmo_aluno_e_status_aberto(self, api_client, processo):
         """Verifica se a validação do ProcessoSerializer permite atualizar o processo sem disparar erro de 'processo em aberto' para si mesmo."""

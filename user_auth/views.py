@@ -73,9 +73,10 @@ class LoginAPIView(APIView):
 
         aluno = Aluno.objects.filter(pk=user.pk).only('is_ativo').first()
         if aluno is not None and not aluno.is_ativo:
+            # Mesma resposta de credenciais inválidas: não revela que a conta existe.
             return Response(
-                {"detail": "Cadastro de aluno inativo. Procure a Secretaria.", "code": "inactive_user"},
-                status=status.HTTP_403_FORBIDDEN,
+                {"detail": "Matrícula ou senha inválidos.", "code": "invalid_credentials"},
+                status=status.HTTP_401_UNAUTHORIZED,
             )
 
         if user.precisa_redefinir_senha:
@@ -84,7 +85,7 @@ class LoginAPIView(APIView):
                     "detail": "Você precisa redefinir sua senha antes de continuar.",
                     "code": "primeiro_acesso",
                 },
-                status=status.HTTP_403_FORBIDDEN,
+                status=status.HTTP_400_BAD_REQUEST,
             )
 
         refresh = RefreshToken.for_user(user)

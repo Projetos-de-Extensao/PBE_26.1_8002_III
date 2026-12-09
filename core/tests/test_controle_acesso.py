@@ -75,11 +75,11 @@ class TestAluno:
             'nome': 'Intruso', 'email': 'secretaria@ibmec.edu.br', 'matricula': '999',
             'senha': 'x', 'cpf': '11144477735', 'unidade': 'barra', 'periodo': 3, 'curso': curso.id,
         })
-        assert resp.status_code == 403
+        assert resp.status_code == 404  # sem permissão responde como "não encontrado"
 
     def test_nao_ve_processo_de_outro_aluno(self, aluno, outra_area):
         resp = _cliente(aluno).get(f"/processo/{outra_area['processo'].id}/")
-        assert resp.status_code == 403
+        assert resp.status_code == 404  # sem permissão responde como "não encontrado"
 
     def test_lista_apenas_os_proprios_processos(self, aluno, processo, outra_area):
         resp = _cliente(aluno).get('/processo/')
@@ -117,7 +117,7 @@ class TestAluno:
         assert resp.status_code == 400
 
     def test_nao_acessa_indicadores(self, aluno):
-        assert _cliente(aluno).get('/dashboard/indicadores/').status_code == 403
+        assert _cliente(aluno).get('/dashboard/indicadores/').status_code == 404  # sem permissão responde como "não encontrado"
 
 
 @pytest.mark.django_db
@@ -130,19 +130,19 @@ class TestCoordenador:
         resp = _cliente(coordenador).patch(
             f"/aluno/?matricula_aluno={outra_area['aluno'].matricula}", {'senha': 'tomada'}
         )
-        assert resp.status_code == 403
+        assert resp.status_code == 404  # sem permissão responde como "não encontrado"
 
     def test_nao_edita_relatorio_de_outra_area(self, coordenador, outra_area):
         resp = _cliente(coordenador).patch(
             f"/processo/{outra_area['processo'].id}/relatorio/atualizar/", {'titulo': 'x'}
         )
-        assert resp.status_code == 403
+        assert resp.status_code == 404  # sem permissão responde como "não encontrado"
 
     def test_nao_avalia_relatorio_de_outra_area(self, coordenador, outra_area):
         resp = _cliente(coordenador).post('/relatorio/avaliar/', {
             'relatorio_id': outra_area['relatorio'].id, 'veredito': 'aprovado', 'observacoes': 'ok',
         })
-        assert resp.status_code == 403
+        assert resp.status_code == 404  # sem permissão responde como "não encontrado"
         assert not HistoricoAvaliacaoRelatorio.objects.exists()
 
     def test_avaliador_e_o_usuario_autenticado(self, coordenador, outra_area, relatorio):
@@ -205,7 +205,7 @@ class TestEntradasInvalidas:
             'cpf': '11144477735', 'unidade': 'barra', 'periodo': 3, 'curso': curso.id,
         })
         assert resp.status_code == 400
-        assert 'senha' in resp.data
+        assert resp.data == {'detail': 'Requisição inválida.'}  # sem dizer qual campo falhou
 
     def test_patch_aluno_altera_periodo_e_curso(self, secretaria, aluno, outra_area):
         novo_curso = outra_area['aluno'].curso

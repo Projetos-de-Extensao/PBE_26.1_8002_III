@@ -111,7 +111,7 @@ class TestPatchAluno:
         }
         response = api_client.patch('/aluno/?matricula_aluno=inexistente', payload)
         assert response.status_code == 404
-        assert response.data["detail"] == "Aluno não encontrado"
+        assert response.data == {"detail": "Não encontrado."}
 
     def test_atualizar_aluno_sem_matricula(self, api_client):
         payload = {
@@ -119,7 +119,7 @@ class TestPatchAluno:
         }
         response = api_client.patch('/aluno/', payload)
         assert response.status_code == 400
-        assert response.data["detail"] == "Matrícula não informada"
+        assert response.data == {"detail": "Requisição inválida."}
 
 
 @pytest.mark.django_db
@@ -161,7 +161,7 @@ class TestAlunoGradeAPIView:
         ]
         response = api_client.patch('/aluno/grade/', payload, format='json')
         assert response.status_code == 400
-        assert "Dia 'domingo' ou Turno 'manha' inválido." in response.data["detail"]
+        assert response.data == {"detail": "Requisição inválida."}
 
 
 # ╔═══════════════════════════════════════════════════════════════════╗

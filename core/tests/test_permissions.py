@@ -1,9 +1,9 @@
 """
-Testes de Permissão — garantir que usuários sem perfil recebem 403.
+Testes de Permissão — garantir que usuários sem perfil recebem 404 (sem permissão não confirma que o recurso existe).
 
 Cobre os cenários:
 - Usuário não autenticado recebe 401
-- Usuário autenticado SEM perfil de Aluno/Secretaria/Coordenador recebe 403
+- Usuário autenticado SEM perfil de Aluno/Secretaria/Coordenador recebe 404
 - Aluno não acessa rotas exclusivas de Secretaria
 - Secretaria não acessa rotas exclusivas de Coordenador
 """
@@ -113,15 +113,15 @@ class TestUsuarioNaoAutenticado:
 @pytest.mark.django_db
 class TestUsuarioSemPerfil:
 
-    def test_sem_perfil_acessa_processo_recebe_403(self, usuario_sem_perfil):
-        """Usuário autenticado sem perfil recebe 403 ao acessar /processo/."""
+    def test_sem_perfil_acessa_processo_recebe_404(self, usuario_sem_perfil):
+        """Usuário autenticado sem perfil recebe 404 ao acessar /processo/."""
         response = usuario_sem_perfil.get("/processo/")
-        assert response.status_code == 403
+        assert response.status_code == 404  # sem permissão responde como "não encontrado"
 
-    def test_sem_perfil_acessa_aluno_recebe_403(self, usuario_sem_perfil):
-        """Usuário autenticado sem perfil recebe 403 ao acessar /aluno/."""
+    def test_sem_perfil_acessa_aluno_recebe_404(self, usuario_sem_perfil):
+        """Usuário autenticado sem perfil recebe 404 ao acessar /aluno/."""
         response = usuario_sem_perfil.get("/aluno/")
-        assert response.status_code == 403
+        assert response.status_code == 404  # sem permissão responde como "não encontrado"
 
 
 @pytest.mark.django_db
@@ -141,4 +141,4 @@ class TestPermissaoPorPerfil:
             "relatorio_id": relatorio.id,
         }
         response = usuario_secretaria_only.post("/relatorio/avaliar/", payload)
-        assert response.status_code == 403
+        assert response.status_code == 404  # sem permissão responde como "não encontrado"

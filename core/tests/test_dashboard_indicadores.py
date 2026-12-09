@@ -115,8 +115,8 @@ def cenario(aluno, coordenador, secretaria, curso):
 
 @pytest.mark.django_db
 class TestPermissoes:
-    def test_aluno_recebe_403(self, aluno):
-        assert _cliente(aluno).get(URL).status_code == 403
+    def test_aluno_recebe_404(self, aluno):
+        assert _cliente(aluno).get(URL).status_code == 404  # sem permissão responde como "não encontrado"
 
     def test_anonimo_recebe_401(self):
         assert APIClient().get(URL).status_code == 401

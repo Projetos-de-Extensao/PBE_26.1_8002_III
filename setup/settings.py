@@ -42,6 +42,13 @@ INSTALLED_APPS = [
     'axes',
 ]
 
+# Endereço do Django Admin. Em produção, use um caminho não óbvio (ex.: ADMIN_URL=gestao-7f3k/).
+ADMIN_URL = os.environ.get('ADMIN_URL', 'admin/').strip('/') + '/'
+
+# Documentação da API (Swagger/Redoc). Em produção fica fechada por padrão: o mapa completo
+# das rotas ajuda quem tenta atacar a API. Libere com API_DOCS_PUBLICAS=True se precisar.
+API_DOCS_PUBLICAS = os.environ.get('API_DOCS_PUBLICAS', 'True' if DEBUG else 'False') == 'True'
+
 SPECTACULAR_SETTINGS = {
     'TITLE': 'IbIntern',
     'DESCRIPTION': 'Aplicação de gestão de estágios obrigatórios para IES',
@@ -59,6 +66,8 @@ SPECTACULAR_SETTINGS = {
 MIDDLEWARE = [
     'core.observability.RequestLogMiddleware',
     'corsheaders.middleware.CorsMiddleware',
+    # Respostas de erro sem detalhes (400/401/404/409/429); ver core/respostas_seguras.py.
+    'core.respostas_seguras.RespostasSegurasMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
@@ -155,6 +164,41 @@ STORAGES = {
     'default': {'BACKEND': 'django.core.files.storage.FileSystemStorage'},
     'staticfiles': {'BACKEND': 'whitenoise.storage.CompressedManifestStaticFilesStorage'},
 }
+
+# ── Arquivos (contratos, relatórios e exportações) ──────────────────────────
+# Em produção os PDFs ficam num bucket S3 privado (Supabase Storage, AWS S3, MinIO...).
+# A API nunca transmite os bytes: ela gera um link temporário assinado e o navegador
+# baixa direto do bucket, sem ocupar os processos da API.
+# Sem STORAGE_BUCKET, os arquivos ficam em MEDIA_ROOT (uso local).
+STORAGE_BUCKET = os.environ.get('STORAGE_BUCKET', '').strip()
+# Validade dos links de download (segundos).
+STORAGE_LINK_EXPIRA = int(os.environ.get('STORAGE_LINK_EXPIRA', '300'))
+# Por quantas horas o arquivo de uma exportação fica disponível para download.
+EXPORTACAO_VALIDADE_HORAS = int(os.environ.get('EXPORTACAO_VALIDADE_HORAS', '24'))
+if STORAGE_BUCKET:
+    STORAGES['default'] = {
+        'BACKEND': 'storages.backends.s3.S3Storage',
+        'OPTIONS': {
+            'bucket_name': STORAGE_BUCKET,
+            'endpoint_url': os.environ.get('STORAGE_ENDPOINT_URL') or None,
+            'region_name': os.environ.get('STORAGE_REGION') or None,
+            'access_key': os.environ.get('STORAGE_ACCESS_KEY') or None,
+            'secret_key': os.environ.get('STORAGE_SECRET_KEY') or None,
+            # Bucket privado: nada é público, todo acesso é por link assinado.
+            'default_acl': None,
+            'querystring_auth': True,
+            'querystring_expire': STORAGE_LINK_EXPIRA,
+            'file_overwrite': False,
+            'signature_version': 's3v4',
+            # Supabase Storage e MinIO usam endereçamento por caminho.
+            'addressing_style': os.environ.get('STORAGE_ADDRESSING_STYLE', 'path'),
+            # URL pública do bucket para os links (útil quando o endpoint interno é outro, ex.: Docker).
+            'custom_domain': None,
+        },
+    }
+    if os.environ.get('STORAGE_PUBLIC_ENDPOINT_URL'):
+        # Links assinados com o endereço que o navegador enxerga (ex.: http://localhost:9000 no Docker).
+        STORAGE_PUBLIC_ENDPOINT_URL = os.environ['STORAGE_PUBLIC_ENDPOINT_URL'].rstrip('/')
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 

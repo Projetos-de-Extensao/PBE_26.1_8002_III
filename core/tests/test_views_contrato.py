@@ -167,7 +167,7 @@ class TestAvaliarContrato:
         }
         response = api_client.post("/contrato/avaliar/", payload)
         assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert "Este contrato já foi avaliado manualmente" in response.data["detail"]
+        assert response.data == {"detail": "Requisição inválida."}
 
 
 
@@ -247,9 +247,13 @@ class TestAvaliarContrato:
 @pytest.mark.django_db
 class TestDownloadContrato:
     def test_download_contrato_arquivo_nao_encontrado(self, api_client, contrato):
-        """Tentativa de download de um contrato cujo arquivo não existe no disco deve retornar 404."""
+        """
+        A API devolve só um link temporário; se o arquivo não existe mais no armazenamento,
+        quem responde 404 é o link.
+        """
         contrato.arquivo.name = "caminho/inexistente.pdf"
         contrato.save()
 
         response = api_client.get(f"/contrato/{contrato.id}/download/")
-        assert response.status_code == status.HTTP_404_NOT_FOUND
+        assert response.status_code == status.HTTP_200_OK
+        assert api_client.get(response.data["url"]).status_code == status.HTTP_404_NOT_FOUND

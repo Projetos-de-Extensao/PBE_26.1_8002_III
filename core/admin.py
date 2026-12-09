@@ -3,7 +3,7 @@ from .models import (
     Aluno, Coordenador, Secretaria, Area, Curso,
     Processo, Contrato, Relatorio,
     HistoricoAvaliacaoRelatorio, HistoricoAvaliacaoContrato,
-    FeatureFlag, EmailLog, RegistroAuditoria
+    FeatureFlag, EmailLog, RegistroAuditoria, Exportacao
 )
 
 # Register your models here.
@@ -83,3 +83,15 @@ class RegistroAuditoriaAdmin(admin.ModelAdmin):
 
 
 admin.site.register(RegistroAuditoria, RegistroAuditoriaAdmin)
+
+
+class ExportacaoAdmin(admin.ModelAdmin):
+    list_display = ['criado_em', 'tipo', 'status', 'solicitante', 'total_itens', 'expira_em']
+    list_filter = ['tipo', 'status']
+    readonly_fields = [f.name for f in Exportacao._meta.fields]
+
+    def has_add_permission(self, request):
+        return False
+
+
+admin.site.register(Exportacao, ExportacaoAdmin)
