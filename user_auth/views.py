@@ -10,6 +10,8 @@ from rest_framework.response import Response
 from rest_framework import status
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework_simplejwt.tokens import RefreshToken
+from django.contrib.auth.signals import user_logged_in
+from .sessao import conta_liberada, emitir_tokens
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
 from django.contrib.auth import get_user_model
@@ -88,7 +90,9 @@ class LoginAPIView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        refresh = RefreshToken.for_user(user)
+        refresh = emitir_tokens(user)
+        # Atualiza last_login e zera o contador de tentativas erradas do axes.
+        user_logged_in.send(sender=user.__class__, request=request, user=user)
         auditoria.registrar(request, RegistroAuditoria.Acao.LOGIN, usuario=user)
         return Response(
             {
@@ -121,7 +125,8 @@ class PrimeiroAcessoAPIView(APIView):
         new_password = serializer.validated_data["new_password"]
 
         user = authenticate(request, username=username, password=old_password)
-        if user is None:
+        # Só vale para quem ainda está com a senha temporária e tem a conta ativa.
+        if user is None or not user.precisa_redefinir_senha or not conta_liberada(user):
             return Response(
                 {"detail": "Matrícula ou senha temporária inválidos.", "code": "invalid_credentials"},
                 status=status.HTTP_401_UNAUTHORIZED,
@@ -373,10 +378,8 @@ class RedefinirSenhaAPIView(APIView):
         user.precisa_redefinir_senha = False
         user.save(update_fields=["password", "precisa_redefinir_senha"])
 
-        # Encerra as sessões abertas (refresh tokens) em outros dispositivos.
-        from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
-        for outstanding in OutstandingToken.objects.filter(user=user):
-            BlacklistedToken.objects.get_or_create(token=outstanding)
+        # As sessões abertas em outros dispositivos caem sozinhas: os tokens levam a
+        # "versão da sessão", derivada do hash da senha (user_auth/sessao.py).
 
         # Libera um eventual bloqueio por tentativas de login erradas.
         from axes.utils import reset as axes_reset

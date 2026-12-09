@@ -34,6 +34,9 @@ jobs:
         env:
           DEBUG: "False"
           DJANGO_SECRET_KEY: ci-only-secret-key-with-enough-length-0123456789-abcdef
+          # Como deve estar em produção: admin fora do caminho padrão e Celery com worker.
+          ADMIN_URL: painel-ci/
+          CELERY_TASK_ALWAYS_EAGER: "False"
         run: uv run python manage.py check --deploy --fail-level WARNING
 
       - name: Executa os testes com pytest

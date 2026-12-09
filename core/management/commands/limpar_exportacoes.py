@@ -1,9 +1,12 @@
 """
-Apaga do armazenamento os arquivos de exportações vencidas.
+Apaga do armazenamento os arquivos de exportações vencidas e marca como falha as que
+ficaram presas na fila (ex.: worker reiniciado no meio do trabalho).
 
 Agende para rodar periodicamente (ex.: Cron Job do Render a cada hora):
     python manage.py limpar_exportacoes
 """
+from datetime import timedelta
+
 from django.core.management.base import BaseCommand
 from django.utils import timezone
 
@@ -19,4 +22,8 @@ class Command(BaseCommand):
             status=Exportacao.Status.CONCLUIDA, expira_em__lte=timezone.now()
         )
         total = sum(1 for exportacao in vencidas.iterator() if expirar(exportacao))
-        self.stdout.write(f"{total} exportação(ões) expirada(s).")
+        presas = Exportacao.objects.filter(
+            status__in=[Exportacao.Status.PENDENTE, Exportacao.Status.PROCESSANDO],
+            criado_em__lte=timezone.now() - timedelta(hours=2),
+        ).update(status=Exportacao.Status.FALHOU, concluido_em=timezone.now())
+        self.stdout.write(f"{total} exportação(ões) expirada(s); {presas} presa(s) marcada(s) como falha.")

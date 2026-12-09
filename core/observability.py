@@ -93,19 +93,19 @@ class JsonFormatter(logging.Formatter):
         # Campos extras passados via logger.info(..., extra={...})
         for chave, valor in vars(record).items():
             if chave not in self._CAMPOS_PADRAO and chave not in dados and not chave.startswith("_"):
-                dados[chave] = valor
+                dados[chave] = mascarar(valor) if isinstance(valor, str) else valor
         if record.exc_info:
-            dados["exc"] = self.formatException(record.exc_info)
+            # Tracebacks podem trazer dados (ex.: "Key (cpf)=(...)" de um IntegrityError).
+            dados["exc"] = mascarar(self.formatException(record.exc_info))
         return json.dumps(dados, ensure_ascii=False, default=str)
 
 
 # ── Middleware ───────────────────────────────────────────────────────────────
 
 def _ip_cliente(request) -> str:
-    encaminhado = request.META.get("HTTP_X_FORWARDED_FOR")
-    if encaminhado:
-        return encaminhado.split(",")[0].strip()
-    return request.META.get("REMOTE_ADDR", "")
+    from .rede import ip_do_cliente
+
+    return ip_do_cliente(request) or ""
 
 
 class RequestLogMiddleware:

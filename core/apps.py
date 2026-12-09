@@ -6,6 +6,7 @@ class CoreConfig(AppConfig):
     default_auto_field = 'django.db.models.BigAutoField'
 
     def ready(self):
+        from . import checks  # noqa: F401  (registra os avisos de produção)
         from .cache import conectar_sinais
         from .services.email_service import verificar_configuracao_email_startup
         conectar_sinais()

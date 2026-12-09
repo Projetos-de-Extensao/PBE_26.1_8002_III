@@ -66,8 +66,8 @@ SPECTACULAR_SETTINGS = {
 MIDDLEWARE = [
     'core.observability.RequestLogMiddleware',
     'corsheaders.middleware.CorsMiddleware',
-    # Respostas de erro sem detalhes (400/401/404/409/429); ver core/respostas_seguras.py.
-    'core.respostas_seguras.RespostasSegurasMiddleware',
+    # Recusa uploads acima do limite antes de receber o corpo (core/limites.py).
+    'core.limites.LimiteUploadMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
@@ -76,6 +76,10 @@ MIDDLEWARE = [
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
+    # Respostas de erro sem detalhes (400/401/404/409/429); ver core/respostas_seguras.py.
+    # Fica por dentro de Security/XFrame/CORS para que as respostas reescritas também
+    # levem os cabeçalhos de segurança.
+    'core.respostas_seguras.RespostasSegurasMiddleware',
     'axes.middleware.AxesMiddleware',
 ]
 
@@ -202,6 +206,19 @@ if STORAGE_BUCKET:
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
+# Quantos proxies da nossa infraestrutura ficam na frente da API (Render: 1). Define de onde
+# sai o IP do cliente no throttling, no bloqueio de login, na auditoria e nos logs.
+# 0 = usa a conexão direta (REMOTE_ADDR), como no desenvolvimento local.
+NUM_PROXIES = int(os.environ.get('NUM_PROXIES', '0' if DEBUG else '1'))
+
+# Maior corpo de requisição aceito (uploads de PDF de até 5 MB + folga do multipart).
+LIMITE_CORPO_REQUISICAO = int(os.environ.get('LIMITE_CORPO_REQUISICAO', str(6 * 1024 * 1024)))
+FILE_UPLOAD_HANDLERS = [
+    'core.limites.LimiteUploadHandler',
+    'django.core.files.uploadhandler.MemoryFileUploadHandler',
+    'django.core.files.uploadhandler.TemporaryFileUploadHandler',
+]
+
 REST_FRAMEWORK = {
     'DEFAULT_SCHEMA_CLASS': 'drf_spectacular.openapi.AutoSchema',
     'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',
@@ -212,7 +229,8 @@ REST_FRAMEWORK = {
         'rest_framework.filters.OrderingFilter',
     ],
     'DEFAULT_AUTHENTICATION_CLASSES': [
-        'rest_framework_simplejwt.authentication.JWTAuthentication',
+        # JWT que também confere a senha atual e se a conta está ativa (user_auth/sessao.py).
+        'user_auth.sessao.AutenticacaoJWT',
     ],
     'DEFAULT_PERMISSION_CLASSES': [
         'rest_framework.permissions.IsAuthenticated',
@@ -226,13 +244,20 @@ REST_FRAMEWORK = {
     # Protege a API contra abuso. O limite anônimo é por IP e vale para o login de
     # toda a rede do campus, por isso não pode ser muito baixo; a força bruta de senha
     # já é bloqueada por usuário pelo django-axes.
+    # IP do cliente atrás do proxy (ver NUM_PROXIES e core/rede.py).
+    'NUM_PROXIES': NUM_PROXIES,
     'DEFAULT_THROTTLE_RATES': {
         'anon': os.environ.get('THROTTLE_ANON', '300/hour'),
         'user': os.environ.get('THROTTLE_USER', '5000/hour'),
         # Pedidos de "esqueci minha senha" por IP (evita uso para spam de e-mails)
         'recuperar_senha': os.environ.get('THROTTLE_RECUPERAR_SENHA', '5/hour'),
     },
+    # OPTIONS não descreve as rotas (o preflight do CORS é respondido antes, pelo corsheaders).
+    'DEFAULT_METADATA_CLASS': None,
 }
+if not DEBUG:
+    # Em produção a API só responde JSON (sem a interface navegável do DRF).
+    REST_FRAMEWORK['DEFAULT_RENDERER_CLASSES'] = ['rest_framework.renderers.JSONRenderer']
 
 SIMPLE_JWT = {
     'ACCESS_TOKEN_LIFETIME': timedelta(minutes=60), # Token de curta duração por segurança
@@ -240,6 +265,7 @@ SIMPLE_JWT = {
     'AUTH_HEADER_TYPES': ('Bearer',),
     'ROTATE_REFRESH_TOKENS': True,
     'BLACKLIST_AFTER_ROTATION': True, # Invalida tokens antigos quando um novo é gerado
+    'TOKEN_REFRESH_SERIALIZER': 'user_auth.sessao.RenovarTokenSerializer',
 }
 
 # Segurança: O Argon2 é utilizado como hasher primário,
@@ -339,6 +365,8 @@ AXES_LOCKOUT_PARAMETERS = [['username', 'ip_address']]
 # O login da API recebe a matrícula no campo "username". Sem isto o axes procuraria o campo
 # "matricula" (USERNAME_FIELD), gravaria as falhas sem usuário e bloquearia o IP inteiro.
 AXES_USERNAME_FORM_FIELD = 'username'
+# Mesmo IP do throttling: X-Forwarded-For forjado não escapa do bloqueio.
+AXES_CLIENT_IP_CALLABLE = 'core.rede.ip_do_cliente'
 AXES_RESET_ON_SUCCESS = True  # Reseta o contador quando o login é bem-sucedido
 AXES_VERBOSE = True
 
@@ -448,6 +476,8 @@ if SENTRY_DSN:
         if event.get('logentry', {}).get('message'):
             event['logentry']['message'] = mascarar(event['logentry']['message'])
         event.get('request', {}).pop('data', None)
+        # Filtros da URL podem conter dados pessoais (ex.: ?cpf=).
+        event.get('request', {}).pop('query_string', None)
         return event
 
     sentry_sdk.init(

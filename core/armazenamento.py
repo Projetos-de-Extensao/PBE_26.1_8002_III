@@ -18,6 +18,7 @@ from django.core.files.storage import default_storage
 from django.http import FileResponse, Http404
 from django.urls import reverse
 from django.utils import timezone
+from django.views.decorators.clickjacking import xframe_options_exempt
 
 SALT_DOWNLOAD = "ibintern.download"
 
@@ -80,6 +81,8 @@ def gerar_link(arquivo, nome_download: str, modo: str = "attachment", request=No
     return {"url": url, "expira_em": expira_em}
 
 
+# A pré-visualização do PDF no front usa <iframe>: a resposta precisa poder ser exibida nele.
+@xframe_options_exempt
 def servir_arquivo_assinado(request, token: str):
     """
     View do modo local: entrega o arquivo de um link assinado e ainda válido.

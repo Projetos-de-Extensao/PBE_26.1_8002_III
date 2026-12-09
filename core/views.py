@@ -181,13 +181,16 @@ class AlunoAPIView(APIView):
                 return Response({"detail": "Aluno não encontrado"}, status=status.HTTP_404_NOT_FOUND)
             get_aluno_do_coordenador_ou_403(request.user, old_data)
 
-            serializer = AlunoSerializer(old_data, data=parsed_data, partial=True)
+            serializer = AlunoAtualizacaoSerializer(
+                old_data, data=parsed_data, partial=True,
+                pode_alterar_cpf=not is_coordenador_restrito(request.user),
+            )
             serializer.is_valid(raise_exception=True)
             novo_curso = serializer.validated_data.get('curso')
             if is_coordenador_restrito(request.user) and novo_curso and novo_curso.areaId.coordenador_id != perfil_coordenador(request.user).pk:
                 raise PermissionDenied("Você só pode mover alunos para cursos da sua área.")
             serializer.save()
-            auditoria.registrar(request, RegistroAuditoria.Acao.ALUNO_ALTERADO, old_data, campos=sorted(k for k in parsed_data.keys() if k != 'senha'))
+            auditoria.registrar(request, RegistroAuditoria.Acao.ALUNO_ALTERADO, old_data, campos=sorted(serializer.validated_data.keys()))
             return Response({"detail": "updated"}, status=status.HTTP_200_OK)
         else:
             return Response({"detail": "Matrícula não informada"}, status=status.HTTP_400_BAD_REQUEST)
@@ -255,6 +258,14 @@ class ProcessoAPIView(APIView):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
+        # Coordenação: aluno fora da área tem a mesma resposta de matrícula inexistente,
+        # para não revelar quem existe em outras áreas.
+        if is_coordenador_restrito(request.user) and not Aluno.objects.filter(
+            matricula=parsed_data.get('matricula_aluno'),
+            curso__areaId__coordenador=perfil_coordenador(request.user),
+        ).exists():
+            raise serializers.ValidationError({"matricula_aluno": "Aluno não encontrado."})
+
         # Todo processo nasce "aberto": o status só avança pelo fluxo de avaliação.
         parsed_data['status'] = StatusProcesso.ABERTO
         serializer = ProcessoSerializer(data=parsed_data)
@@ -306,10 +317,10 @@ class ProcessoAPIView(APIView):
         if id is not None:
             old_data = get_processo_seguro(id, request.user)
             
-            serializer = ProcessoSerializer(old_data, data=parsed_data, partial=True)
+            serializer = ProcessoAtualizacaoSerializer(old_data, data=parsed_data, partial=True)
             serializer.is_valid(raise_exception=True)
             serializer.save()
-            auditoria.registrar(request, RegistroAuditoria.Acao.PROCESSO_ALTERADO, old_data, campos=sorted(parsed_data.keys()))
+            auditoria.registrar(request, RegistroAuditoria.Acao.PROCESSO_ALTERADO, old_data, campos=sorted(serializer.validated_data.keys()))
             return Response({"detail": "updated"}, status=status.HTTP_200_OK)
         else:
             return Response({"detail": "Id não informado"}, status=status.HTTP_400_BAD_REQUEST)
