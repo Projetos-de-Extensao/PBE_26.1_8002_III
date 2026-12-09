@@ -273,6 +273,7 @@ class ContratoSerializer(serializers.ModelSerializer):
     def create(self, validated_data):
         return Contrato.objects.create(**validated_data)
 
+@extend_schema_field({"oneOf": [{"type": "string"}, {"type": "boolean"}]})
 class TextoOuBooleanoSeguroField(serializers.Field):
     """
     Aceita exclusivamente `bool` (checkbox/radio booleano) ou `str` validada contra XSS/scripts.
@@ -309,6 +310,7 @@ class TextoOuBooleanoSeguroField(serializers.Field):
         return value
 
 
+@extend_schema_field({"type": "object", "additionalProperties": {"type": "string"}})
 class ExtrasTextoSeguroField(serializers.Field):
     """
     Valida o dicionário `extras` dentro de `form`.
