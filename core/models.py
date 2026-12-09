@@ -9,9 +9,8 @@ from django.db.models import CASCADE
 from django.db.models import ForeignKey
 from django.db import models
 from django.conf import settings
-from django.core.validators import RegexValidator
+from django.core.validators import MaxValueValidator, MinValueValidator, RegexValidator
 from .enums import *
-from core.services.upload_relatorio import upload_relatorio_path
 from .validators import validar_email_institucional, validar_cpf
 
 from django.contrib.auth.models import AbstractUser
@@ -153,10 +152,8 @@ class Contrato(models.Model):
 
 class Relatorio(models.Model):
     processo_id = models.ForeignKey(Processo, on_delete=models.CASCADE)
-    arquivo = models.FileField(upload_to=upload_relatorio_path, verbose_name="url do arquivo", null=True, blank=True)
+    form = models.JSONField(default=dict, verbose_name="Formulário")
     data_upload = models.DateField(verbose_name="Data de upload", default=timezone.now)
-    titulo = models.CharField(max_length=255, verbose_name="Título", null=True, blank=True)
-    corpo = models.TextField(verbose_name="Corpo", null=True, blank=True)
     status = models.CharField(max_length=20, choices=StatusRelatorio, default=StatusRelatorio.AGUARDANDO_VALIDACAO)
     fora_do_prazo = models.BooleanField(default=False, verbose_name="Fora do Prazo")
 
@@ -171,10 +168,15 @@ class HistoricoAvaliacao(models.Model):
 class HistoricoAvaliacaoRelatorio(HistoricoAvaliacao):
     """
     Auditoria inalterável da decisão do Coordenador sobre um relatório.
-    Caso seja reprovado, a justificativa é obrigatória para informar o aluno.
+    Inclui nota numérica de 1 a 10; em caso de reprovação, a nota deve ser menor que 5
+    e a justificativa é obrigatória para informar o aluno.
     """
     avaliador = models.ForeignKey(Coordenador, on_delete=models.PROTECT)
     relatorio_id = models.ForeignKey(Relatorio, on_delete=models.CASCADE, related_name='historicoavaliacaorelatorio_set')
+    nota = models.PositiveSmallIntegerField(
+        validators=[MinValueValidator(1), MaxValueValidator(10)],
+        verbose_name="Nota",
+    )
     justificativa = models.TextField(verbose_name="Justificativa", blank=True, default="")
 
     def delete(self, *args, **kwargs):

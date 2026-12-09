@@ -65,10 +65,10 @@ def _processos_do_aluno(aluno):
                     "id": r.id,
                     "enviado_em": _data(r.data_upload),
                     "status": r.status,
-                    "titulo": r.titulo,
+                    "form": r.form,
                     "fora_do_prazo": r.fora_do_prazo,
                     "avaliacoes": [
-                        {"data": _data(h.data_avaliacao), "veredito": h.veredito,
+                        {"data": _data(h.data_avaliacao), "veredito": h.veredito, "nota": h.nota,
                          "observacoes": h.observacoes, "justificativa": h.justificativa}
                         for h in r.historicoavaliacaorelatorio_set.all()
                     ],

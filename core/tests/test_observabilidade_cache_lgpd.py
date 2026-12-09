@@ -75,6 +75,32 @@ class TestRequestId:
         assert corpo['request_id'] == resp['X-Request-ID']
         assert 'boom' not in corpo['detail']
 
+    def test_erro_validacao_e_json_malformado_ocultam_infraestrutura_e_logam(self, coordenador, relatorio, caplog):
+        client = _cliente(coordenador)
+        with caplog.at_level(logging.WARNING, logger="ibintern.errors"):
+            resp_validacao = client.post(
+                '/relatorio/avaliar/',
+                {'relatorio_id': {'invalido': 'objeto'}, 'veredito': 'aprovado', 'nota': 99},
+                format='json',
+            )
+            resp_json_quebrado = client.post(
+                '/relatorio/avaliar/',
+                data='{json_malformado',
+                content_type='application/json',
+            )
+
+        for resp in (resp_validacao, resp_json_quebrado):
+            assert resp.status_code == 400
+            assert set(resp.data.keys()) == {'detail', 'code', 'request_id'}
+            assert resp.data['code'] == 'invalid_input'
+            assert resp.data['request_id'] == resp['X-Request-ID']
+            assert 'Expecting' not in resp.data['detail']
+            assert 'dict' not in resp.data['detail'].lower()
+
+        registros = [r for r in caplog.records if r.name == "ibintern.errors"]
+        assert len(registros) >= 2
+        assert all(r.user_id == str(coordenador.pk) for r in registros)
+
 
 # ── Cache ────────────────────────────────────────────────────────────────────
 
@@ -121,12 +147,12 @@ class TestAuditoria:
     def test_avaliacao_de_relatorio_registrada(self, coordenador, relatorio):
         Processo.objects.filter(pk=relatorio.processo_id_id).update(status=StatusProcesso.EM_ANDAMENTO)
         _cliente(coordenador).post('/relatorio/avaliar/', {
-            'relatorio_id': relatorio.id, 'veredito': 'aprovado', 'observacoes': 'ok',
+            'relatorio_id': relatorio.id, 'veredito': 'aprovado', 'nota': 9, 'observacoes': 'ok',
         })
         registro = RegistroAuditoria.objects.get(acao=RegistroAuditoria.Acao.RELATORIO_AVALIADO)
         assert registro.usuario_id == coordenador.pk
         assert registro.recurso == 'relatorio' and registro.recurso_id == str(relatorio.id)
-        assert registro.detalhes == {'veredito': 'aprovado'}
+        assert registro.detalhes == {'veredito': 'aprovado', 'nota': 9}
         assert registro.request_id
 
     def test_registro_nao_pode_ser_apagado(self, aluno):

@@ -106,13 +106,21 @@ class TestAluno:
         assert resp.status_code == 201
         assert Contrato.objects.get(processoId=processo).status == StatusContrato.PENDENTE
 
-    def test_relatorio_precisa_ser_pdf(self, aluno, processo):
+    def test_relatorio_rejeita_script_malicioso_no_form(self, aluno, processo):
         processo.status = StatusProcesso.EM_ANDAMENTO
         processo.save()
         resp = _cliente(aluno).post(
             f'/processo/{processo.id}/relatorio/',
-            {'arquivo': SimpleUploadedFile('r.html', b'<script>x</script>', content_type='text/html')},
-            format='multipart',
+            {
+                'form': {
+                    'atividades': 'Desenvolvimento backend',
+                    'percepcao_evolucao': 'Boa',
+                    'qualidade_orientacao': 'Ótima',
+                    'bolsa': True,
+                    'extras': {'comentario': '<script>alert(1)</script>'},
+                }
+            },
+            format='json',
         )
         assert resp.status_code == 400
 
@@ -132,22 +140,16 @@ class TestCoordenador:
         )
         assert resp.status_code == 403
 
-    def test_nao_edita_relatorio_de_outra_area(self, coordenador, outra_area):
-        resp = _cliente(coordenador).patch(
-            f"/processo/{outra_area['processo'].id}/relatorio/atualizar/", {'titulo': 'x'}
-        )
-        assert resp.status_code == 403
-
     def test_nao_avalia_relatorio_de_outra_area(self, coordenador, outra_area):
         resp = _cliente(coordenador).post('/relatorio/avaliar/', {
-            'relatorio_id': outra_area['relatorio'].id, 'veredito': 'aprovado', 'observacoes': 'ok',
+            'relatorio_id': outra_area['relatorio'].id, 'veredito': 'aprovado', 'nota': 8, 'observacoes': 'ok',
         })
         assert resp.status_code == 403
         assert not HistoricoAvaliacaoRelatorio.objects.exists()
 
     def test_avaliador_e_o_usuario_autenticado(self, coordenador, outra_area, relatorio):
         resp = _cliente(coordenador).post('/relatorio/avaliar/', {
-            'relatorio_id': relatorio.id, 'veredito': 'aprovado', 'observacoes': 'ok',
+            'relatorio_id': relatorio.id, 'veredito': 'aprovado', 'nota': 9, 'observacoes': 'ok',
             'avaliador': outra_area['coordenador'].pk,
         })
         assert resp.status_code == 201
@@ -158,7 +160,7 @@ class TestCoordenador:
         processo.status = StatusProcesso.EM_ANDAMENTO
         processo.save()
         resp = _cliente(coordenador).post('/relatorio/avaliar/', {
-            'relatorio_id': relatorio.id, 'veredito': 'reprovado', 'justificativa': 'refazer',
+            'relatorio_id': relatorio.id, 'veredito': 'reprovado', 'nota': 4, 'justificativa': 'refazer',
         })
         assert resp.status_code == 201
         processo.refresh_from_db()
