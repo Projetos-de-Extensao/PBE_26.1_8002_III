@@ -486,4 +486,12 @@ class Exportacao(models.Model):
         ordering = ['-criado_em']
 
     def __str__(self):
+        """
+        Formata uma descrição legível do pedido de exportação para exibição em listagens e no Django Admin.
+
+        Recebe:
+            Nada.
+        Retorna:
+            str: Tipo legível, status atual e data/hora de criação (ex.: `"Planilha de processos (CSV) · Pronta · 10/12/2026 11:00"`).
+        """
         return f"{self.get_tipo_display()} · {self.get_status_display()} · {self.criado_em:%d/%m/%Y %H:%M}"

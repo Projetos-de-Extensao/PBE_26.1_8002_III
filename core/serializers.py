@@ -104,6 +104,15 @@ class AlunoSerializer(serializers.ModelSerializer):
         }
 
     def to_representation(self, instance):
+        """
+        Converte a instância de `Aluno` em dicionário de saída da API, mascarando os dígitos das pontas
+        do CPF para proteger o dado pessoal nas listagens e consultas.
+
+        Recebe:
+            instance (Aluno): Objeto do aluno recuperado do banco.
+        Retorna:
+            dict: Dados serializados do aluno com o campo `cpf` mascarado (`***.456.789-**`).
+        """
         data = super().to_representation(instance)
         if data.get('cpf'):
             data['cpf'] = mascarar_cpf(data['cpf'])
@@ -141,13 +150,31 @@ class AlunoAtualizacaoSerializer(AlunoSerializer):
         fields = ['nome', 'email', 'cpf', 'is_ativo', 'unidade', 'periodo', 'curso', 'curso_nome', 'processos']
 
     def __init__(self, *args, pode_alterar_cpf=True, **kwargs):
+        """
+        Configura o serializer usado no `PATCH /aluno/`, bloqueando edição de senha/matrícula/LGPD e
+        tornando o `cpf` somente leitura quando o autor da requisição é da Coordenação.
+
+        Recebe:
+            *args, **kwargs: Argumentos padrão de `ModelSerializer`.
+            pode_alterar_cpf (bool): `True` para Secretaria; `False` para Coordenação restrita.
+        Retorna:
+            None.
+        """
         super().__init__(*args, **kwargs)
         if not pode_alterar_cpf:
             self.fields['cpf'].read_only = True
 
 
 def mascarar_cpf(cpf: str) -> str:
-    """123.456.789-09 -> ***.456.789-**"""
+    """
+    Oculta os três primeiros dígitos e os dois dígitos verificadores do CPF para exibição segura
+    nas respostas JSON da API e no Django Admin (`123.456.789-09` -> `***.456.789-**`).
+
+    Recebe:
+        cpf (str): CPF com ou sem pontuação.
+    Retorna:
+        str: CPF parcialmente mascarado, ou `'***'` caso o valor não possua 11 dígitos numéricos.
+    """
     digitos = ''.join(c for c in str(cpf) if c.isdigit())
     if len(digitos) != 11:
         return '***'

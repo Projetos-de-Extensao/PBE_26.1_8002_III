@@ -12,6 +12,15 @@ from django.conf import settings
 
 
 def ip_do_cliente(request) -> str | None:
+    """
+    Extrai o IP real do cliente considerando a quantidade exata de proxies confiáveis (`settings.NUM_PROXIES`),
+    impedindo que um atacante burle throttling, bloqueio do `django-axes` ou auditoria forjando `X-Forwarded-For`.
+
+    Recebe:
+        request (HttpRequest | None): Requisição HTTP da qual serão lidos `HTTP_X_FORWARDED_FOR` e `REMOTE_ADDR`.
+    Retorna:
+        str | None: Endereço IP confiável do cliente, ou `None` quando não houver requisição/IP disponível.
+    """
     if request is None:
         return None
     meta = getattr(request, "META", {})

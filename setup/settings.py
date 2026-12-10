@@ -474,6 +474,17 @@ if SENTRY_DSN:
     from sentry_sdk.integrations.django import DjangoIntegration
 
     def _sentry_before_send(event, hint):
+        """
+        Higieniza qualquer evento de erro antes do envio externo ao Sentry/GlitchTip: mascara CPF,
+        e-mail e tokens nas mensagens de exceção e de log, e remove o corpo (`data`) e os filtros
+        da URL (`query_string`) para garantir conformidade com a LGPD.
+
+        Recebe:
+            event (dict): Payload do erro montado pelo SDK do Sentry.
+            hint (dict): Metadados auxiliares da exceção capturada pelo SDK.
+        Retorna:
+            dict: O próprio `event` já sem dados pessoais sensíveis.
+        """
         from core.observability import mascarar
         for excecao in (event.get('exception') or {}).get('values', []):
             if excecao.get('value'):

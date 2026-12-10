@@ -18,6 +18,16 @@ class Command(BaseCommand):
     help = "Apaga os arquivos de exportações vencidas."
 
     def handle(self, *args, **options):
+        """
+        Executa a rotina periódica de manutenção das exportações (via `manage.py limpar_exportacoes`):
+        remove do bucket os arquivos de exportações concluídas já vencidas e destrava pedidos que ficaram
+        presos em `pendente` ou `processando` há mais de 2 horas (ex.: queda do worker), marcando-os como `falhou`.
+
+        Recebe:
+            *args, **options: Argumentos padrão do `BaseCommand` do Django.
+        Retorna:
+            None: Escreve na saída padrão o resumo de exportações expiradas e presas tratadas.
+        """
         vencidas = Exportacao.objects.filter(
             status=Exportacao.Status.CONCLUIDA, expira_em__lte=timezone.now()
         )

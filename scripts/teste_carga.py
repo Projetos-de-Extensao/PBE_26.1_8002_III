@@ -42,17 +42,48 @@ ROTAS = {
 
 class Resultado:
     def __init__(self):
+        """
+        Inicializa o acumulador thread-safe de latências (em ms) e contagens de status HTTP por rota.
+
+        Recebe:
+            Nada.
+        Retorna:
+            None.
+        """
         self.lock = threading.Lock()
         self.tempos = defaultdict(list)
         self.status = defaultdict(lambda: defaultdict(int))
 
     def registrar(self, rota, status, ms):
+        """
+        Adiciona de forma segura entre threads o tempo e o código HTTP de uma requisição concluída.
+
+        Recebe:
+            rota (str): Identificador do endpoint medido (ex.: `"GET /processo/"`).
+            status (int): Código HTTP retornado (ou `0` em erro de rede/timeout).
+            ms (float): Tempo de resposta em milissegundos.
+        Retorna:
+            None.
+        """
         with self.lock:
             self.tempos[rota].append(ms)
             self.status[rota][status] += 1
 
 
 def requisitar(url, metodo="GET", corpo=None, token=None, timeout=30):
+    """
+    Dispara uma requisição HTTP JSON usando apenas `urllib` da biblioteca padrão, medindo a latência
+    total de ponta a ponta sem interromper a thread em respostas 4xx/5xx ou falhas de conexão.
+
+    Recebe:
+        url (str): URL completa do endpoint.
+        metodo (str): Verbo HTTP (`"GET"` ou `"POST"`).
+        corpo (dict | None): Payload a ser serializado em JSON (opcional).
+        token (str | None): Access token JWT para o cabeçalho `Authorization` (opcional).
+        timeout (int | float): Tempo limite da conexão em segundos.
+    Retorna:
+        tuple[int, float, bytes]: `(status_http_ou_0, duracao_em_ms, corpo_em_bytes)`.
+    """
     dados = json.dumps(corpo).encode() if corpo is not None else None
     req = urllib.request.Request(url, data=dados, method=metodo)
     req.add_header("Content-Type", "application/json")
@@ -73,6 +104,19 @@ def requisitar(url, metodo="GET", corpo=None, token=None, timeout=30):
 
 
 def usuario_virtual(base, perfil, fim, resultado, pausa):
+    """
+    Simula o comportamento contínuo de um usuário real de um `perfil` (`aluno`, `secretaria` ou `coordenador`):
+    autentica uma vez em `/auth/login/` e consulta rotas típicas em loop até o instante `fim`.
+
+    Recebe:
+        base (str): URL base da API.
+        perfil (str): Chave em `CONTAS` e `ROTAS` definindo credenciais e telas acessadas.
+        fim (float): Timestamp (`time.time()`) em que a simulação deve parar.
+        resultado (Resultado): Objeto compartilhado onde cada requisição é contabilizada.
+        pausa (float): Pausa máxima sorteada (em segundos) entre uma tela e outra.
+    Retorna:
+        None.
+    """
     matricula = random.choice(CONTAS[perfil])
     status, ms, corpo = requisitar(
         f"{base}/auth/login/", "POST", {"username": matricula, "password": "senha123"}
@@ -89,6 +133,15 @@ def usuario_virtual(base, perfil, fim, resultado, pausa):
 
 
 def percentil(valores, p):
+    """
+    Calcula o percentil `p` (ex.: `95` ou `99`) de uma amostra de tempos de resposta em milissegundos.
+
+    Recebe:
+        valores (Sequence[float]): Lista não vazia de durações medidas.
+        p (int | float): Percentil desejado entre 0 e 100.
+    Retorna:
+        float: Valor correspondente à posição do percentil na amostra ordenada.
+    """
     ordenados = sorted(valores)
     k = max(0, min(len(ordenados) - 1, round(p / 100 * (len(ordenados) - 1))))
     return ordenados[k]
@@ -99,7 +152,18 @@ PERFIS = ["aluno"] * 8 + ["secretaria"] + ["coordenador"]
 
 
 def rodada(base, usuarios, duracao, pausa):
-    """Roda `usuarios` usuários virtuais por `duracao` segundos e devolve o resultado."""
+    """
+    Executa uma bateria de carga disparando gradualmente `usuarios` threads concorrentes (80% alunos,
+    10% secretaria e 10% coordenação) que fazem login e navegam na API durante `duracao` segundos.
+
+    Recebe:
+        base (str): URL base da API sem barra final (ex.: `"http://localhost:8000"`).
+        usuarios (int): Quantidade de usuários virtuais simultâneos na etapa.
+        duracao (int | float): Duração da bateria em segundos.
+        pausa (float): Intervalo máximo aleatório (em segundos) entre requisições de cada usuário.
+    Retorna:
+        tuple[Resultado, float]: Métricas coletadas por rota e tempo total decorrido em segundos.
+    """
     resultado = Resultado()
     fim = time.time() + duracao
     threads = []
@@ -119,6 +183,15 @@ def rodada(base, usuarios, duracao, pausa):
 
 
 def resumo(resultado):
+    """
+    Consolida os tempos e códigos HTTP de uma `rodada` em indicadores globais usados pelo modo de
+    estresse para decidir se a API permaneceu saudável ou quebrou naquela etapa.
+
+    Recebe:
+        resultado (Resultado): Acumulador thread-safe com latências e status HTTP de todas as rotas.
+    Retorna:
+        dict: Total de requisições, contagem e percentual de erros (conexão/5xx), respostas 429 e latências `p50`/`p95` das rotas `GET`.
+    """
     todos = [ms for v in resultado.tempos.values() for ms in v]
     gets = [ms for rota, v in resultado.tempos.items() if rota.startswith("GET") for ms in v]
     total = len(todos)
@@ -137,6 +210,17 @@ def resumo(resultado):
 
 
 def estresse(args):
+    """
+    Executa o teste de estresse progressivo: dobra a quantidade de usuários simultâneos a cada etapa
+    (`usuarios_inicio` até `max_usuarios`) até a taxa de erros superar `limite_erros` ou o `p95`
+    superar `limite_p95`, imprimindo o limite suportado e opcionalmente salvando relatório JSON.
+
+    Recebe:
+        args (argparse.Namespace): Parâmetros de linha de comando (`url`, `usuarios_inicio`, `max_usuarios`,
+            `duracao_etapa`, `pausa`, `limite_erros`, `limite_p95` e `relatorio`).
+    Retorna:
+        NoReturn: Encerra o processo com `SystemExit(0)` após registrar o diagnóstico final.
+    """
     base = args.url.rstrip("/")
     etapas, n = [], args.usuarios_inicio
     while n <= args.max_usuarios:
@@ -175,6 +259,16 @@ def estresse(args):
 
 
 def main():
+    """
+    Ponto de entrada de linha de comando do utilitário de carga e estresse: interpreta os argumentos,
+    desvia para `estresse(args)` quando `--estresse` é informado ou executa uma rodada única de carga
+    validando os limites opcionais de CI (`--max-erros` e `--max-p95`).
+
+    Recebe:
+        Nada (lê `sys.argv` via `argparse`).
+    Retorna:
+        NoReturn: Encerra com `SystemExit(0)` se aprovada nos critérios ou `SystemExit(1)` em caso de falha.
+    """
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--url", default="http://localhost:8000")
     parser.add_argument("--usuarios", type=int, default=50)

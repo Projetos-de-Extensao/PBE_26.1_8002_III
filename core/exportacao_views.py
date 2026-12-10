@@ -19,12 +19,28 @@ from .services.indicadores import cursos_visiveis
 from .transacoes import enfileirar
 
 def _max_em_andamento() -> int:
-    # Pedidos em andamento por pessoa: evita que alguém encha a fila do worker.
+    """
+    Obtém o limite de exportações simultâneas (`pendente` ou `processando`) por usuário,
+    protegendo a fila do worker Celery contra sobrecarga por uma única pessoa.
+
+    Recebe:
+        Nada (lê `settings.EXPORTACAO_MAX_EM_ANDAMENTO`, padrão 3).
+    Retorna:
+        int: Quantidade máxima de pedidos em andamento permitida por solicitante.
+    """
     return int(getattr(settings, "EXPORTACAO_MAX_EM_ANDAMENTO", 3))
 
 
 def _max_por_dia() -> int:
-    # Cota diária por pessoa (cada pedido pode gerar um ZIP grande e ocupa o worker).
+    """
+    Obtém a cota máxima de pedidos de exportação que um mesmo usuário pode abrir em 24 horas,
+    evitando geração excessiva de pacotes ZIP pesados no worker e no bucket.
+
+    Recebe:
+        Nada (lê `settings.EXPORTACAO_MAX_POR_DIA`, padrão 10).
+    Retorna:
+        int: Quantidade máxima de exportações permitida por usuário nas últimas 24h.
+    """
     return int(getattr(settings, "EXPORTACAO_MAX_POR_DIA", 10))
 
 
@@ -36,6 +52,16 @@ class PedidoExportacaoSerializer(serializers.Serializer):
 
 
 def _representar(exportacao: Exportacao, request) -> dict:
+    """
+    Converte uma instância de `Exportacao` para o dicionário JSON devolvido nas rotas da API,
+    verificando antes se o prazo de validade já venceu para atualizar o status e apagar o arquivo.
+
+    Recebe:
+        exportacao (Exportacao): Registro do pedido de exportação a ser serializado.
+        request (Request): Requisição DRF atual.
+    Retorna:
+        dict: Dados públicos do pedido (id, tipo, status, filtros, total de itens e datas).
+    """
     expirar(exportacao)
     dados = {
         "id": str(exportacao.id),
@@ -76,6 +102,15 @@ class ExportacoesAPIView(APIView):
 
     @extend_schema(summary="Minhas exportações", responses={200: ExportacaoRespostaSerializer(many=True)})
     def get(self, request):
+        """
+        Lista os 20 pedidos de exportação mais recentes abertos pelo próprio usuário autenticado,
+        usados pelo front-end para acompanhar o andamento da fila e liberar o botão de download.
+
+        Recebe:
+            request (Request): Requisição autenticada de Secretaria ou Coordenação.
+        Retorna:
+            Response (200): Lista JSON com a representação das últimas exportações do solicitante.
+        """
         exportacoes = Exportacao.objects.filter(solicitante=request.user)[:20]
         return Response([_representar(e, request) for e in exportacoes])
 
@@ -85,6 +120,17 @@ class ExportacoesAPIView(APIView):
         responses={202: ExportacaoRespostaSerializer},
     )
     def post(self, request):
+        """
+        Registra um novo pedido de exportação em lote (ZIP de contratos/relatórios ou CSV de processos)
+        e o enfileira para execução assíncrona no Celery após o commit da transação. Bloqueia contratos
+        para Coordenação, valida o escopo do curso filtrado e aplica os limites simultâneo e diário.
+
+        Recebe:
+            request (Request): Corpo JSON com `tipo` obrigatório e filtros opcionais (`status`, `curso`, `unidade`).
+        Retorna:
+            Response: `202 Accepted` com os dados iniciais da exportação criada, ou `409 Conflict` quando
+            as cotas são atingidas (`Http404`/`ValidationError` para escopo ou filtros inválidos).
+        """
         serializer = PedidoExportacaoSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         dados = dict(serializer.validated_data)
@@ -122,6 +168,16 @@ class ExportacaoDetalheAPIView(APIView):
 
     @extend_schema(summary="Status da exportação", responses={200: ExportacaoRespostaSerializer})
     def get(self, request, id):
+        """
+        Consulta o estado atual (`pendente`, `processando`, `concluida`, `falhou` ou `expirada`)
+        de um pedido de exportação pertencente ao próprio usuário (usado no polling do front-end).
+
+        Recebe:
+            request (Request): Requisição autenticada de Secretaria ou Coordenação.
+            id (UUID): Identificador da exportação consultada.
+        Retorna:
+            Response (200): Dados atualizados da exportação. Levanta `Http404` se não existir ou for de outro usuário.
+        """
         exportacao = Exportacao.objects.filter(pk=id, solicitante=request.user).first()
         if exportacao is None:
             raise Http404
@@ -140,6 +196,17 @@ class ExportacaoDownloadAPIView(APIView):
         )},
     )
     def get(self, request, id):
+        """
+        Gera um link temporário assinado (S3 ou local) para baixar o arquivo `.zip` ou `.csv` de uma
+        exportação já concluída e dentro da validade, registrando a operação na trilha de auditoria.
+
+        Recebe:
+            request (Request): Requisição autenticada do solicitante dono da exportação.
+            id (UUID): Identificador da exportação concluída.
+        Retorna:
+            Response (200): JSON `{"url": ..., "expira_em": ...}` apontando direto para o arquivo.
+            Levanta `Http404` se não pertencer ao usuário, ainda não estiver concluída ou já tiver expirado.
+        """
         exportacao = Exportacao.objects.filter(pk=id, solicitante=request.user).first()
         if exportacao is None or expirar(exportacao) or exportacao.status != Exportacao.Status.CONCLUIDA:
             raise Http404

@@ -82,6 +82,15 @@ class JsonFormatter(logging.Formatter):
     _CAMPOS_PADRAO = set(vars(logging.makeLogRecord({})).keys()) | {"message", "asctime"}
 
     def format(self, record):
+        """
+        Serializa um evento de log em uma única linha JSON estruturada, aplicando máscara de dados
+        pessoais (CPF, e-mail, JWT e tokens de download) tanto nos campos extras quanto nos tracebacks.
+
+        Recebe:
+            record (logging.LogRecord): Registro de log emitido pela aplicação, DRF ou Celery.
+        Retorna:
+            str: Linha JSON pronta para stdout ou arquivo rotacionado.
+        """
         dados = {
             "ts": datetime.fromtimestamp(record.created, tz=timezone.utc).isoformat(timespec="milliseconds"),
             "level": record.levelname,
@@ -103,6 +112,15 @@ class JsonFormatter(logging.Formatter):
 # ── Middleware ───────────────────────────────────────────────────────────────
 
 def _ip_cliente(request) -> str:
+    """
+    Recupera o IP confiável do cliente para os logs de acesso HTTP usando a regra centralizada
+    de `NUM_PROXIES` em `core.rede.ip_do_cliente`.
+
+    Recebe:
+        request (HttpRequest): Requisição HTTP registrada pelo middleware de log.
+    Retorna:
+        str: Endereço IP do cliente ou string vazia `""` quando indisponível.
+    """
     from .rede import ip_do_cliente
 
     return ip_do_cliente(request) or ""
@@ -118,6 +136,16 @@ class RequestLogMiddleware:
         self.get_response = get_response
 
     def __call__(self, request):
+        """
+        Atribui ou propaga o cabeçalho `X-Request-ID` no contexto da requisição, mede a latência total
+        e emite o log estruturado de acesso com o caminho mascarado (ocultando tokens de `/arquivos/<token>/`)
+        e o ID interno do usuário autenticado.
+
+        Recebe:
+            request (HttpRequest): Requisição HTTP recebida.
+        Retorna:
+            HttpResponse: Resposta processada acrescida do cabeçalho `X-Request-ID`.
+        """
         recebido = request.headers.get("X-Request-ID", "")
         request_id = recebido if re.fullmatch(r"[\w-]{8,64}", recebido or "") else uuid.uuid4().hex
         request.request_id = request_id

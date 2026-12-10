@@ -58,6 +58,15 @@ CODIGOS_PERMITIDOS = {
 
 
 def _corpo_json(response):
+    """
+    Lê com segurança o conteúdo JSON de uma resposta HTTP de erro para verificar se há um
+    código de fluxo permitido (`code`) antes do middleware reescrever a mensagem ao cliente.
+
+    Recebe:
+        response (HttpResponse): Resposta original produzida pela view ou pelo DRF.
+    Retorna:
+        dict | list | None: Objeto JSON decodificado, ou `None` se a resposta não for JSON válido.
+    """
     if "application/json" not in response.get("Content-Type", ""):
         return None
     try:
@@ -67,7 +76,15 @@ def _corpo_json(response):
 
 
 def _resumo_para_log(corpo) -> dict:
-    """Só os nomes dos campos e o código, nunca os valores (podem ter dados pessoais)."""
+    """
+    Extrai apenas os nomes dos campos que falharam na validação e o `code` da resposta original
+    para registrar no log técnico, descartando os valores enviados (que podem conter CPF, senha ou e-mail).
+
+    Recebe:
+        corpo (Any): Corpo JSON decodificado da resposta de erro original.
+    Retorna:
+        dict: `{"campos": list[str], "code": str | None}`, ou `{}` se o corpo não for um dicionário.
+    """
     if isinstance(corpo, dict):
         return {"campos": sorted(k for k in corpo.keys() if k not in ("detail", "code")), "code": corpo.get("code")}
     return {}
@@ -75,10 +92,30 @@ def _resumo_para_log(corpo) -> dict:
 
 class RespostasSegurasMiddleware:
     def __init__(self, get_response):
+        """
+        Inicializa o middleware de padronização de erros 4xx e guarda o prefixo do Django Admin
+        (cujas páginas HTML não devem ser convertidas em JSON).
+
+        Recebe:
+            get_response (Callable): Próximo middleware ou view do pipeline do Django.
+        Retorna:
+            None.
+        """
         self.get_response = get_response
         self.prefixo_admin = "/" + getattr(settings, "ADMIN_URL", "admin/").lstrip("/")
 
     def __call__(self, request):
+        """
+        Intercepta todas as respostas 4xx da API para impedir enumeração de dados e vazamento de regras
+        internas: converte 403/405 em 404 (não revela se o recurso existe) e substitui detalhes de validação
+        por mensagens genéricas, preservando apenas códigos de fluxo de conta em `CODIGOS_PERMITIDOS`
+        e o cabeçalho `Retry-After` em respostas 429, enquanto registra o motivo real no log do servidor.
+
+        Recebe:
+            request (HttpRequest): Requisição HTTP processada.
+        Retorna:
+            HttpResponse: Resposta original (para 2xx/3xx/5xx, Admin e `/static/`) ou `JsonResponse` padronizada.
+        """
         response = self.get_response(request)
         status = response.status_code
         if status < 400 or status >= 500:

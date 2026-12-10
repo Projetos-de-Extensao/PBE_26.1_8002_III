@@ -43,6 +43,17 @@ class LoginAPIView(APIView):
         responses={200: LoginResponseSerializer},
     )
     def post(self, request):
+        """
+        Autentica o usuário por matrícula e senha (`POST /auth/login/`), verificando bloqueio por tentativas
+        no `django-axes`, ocultando a diferença entre aluno inativo e senha incorreta (ambos 401), exigindo
+        troca de senha no primeiro acesso (400 `primeiro_acesso`) e emitindo JWTs vinculados à versão da senha.
+
+        Recebe:
+            request (Request): Corpo JSON com `username` (matrícula) e `password`.
+        Retorna:
+            Response: `200` com `access` e `refresh`, `400` se exigir primeiro acesso, `401` para credenciais
+            inválidas/conta inativa, ou `429` se a combinação matrícula+IP estiver bloqueada.
+        """
         serializer = LoginRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
@@ -117,6 +128,17 @@ class PrimeiroAcessoAPIView(APIView):
         responses={200: MessageResponseSerializer},
     )
     def post(self, request):
+        """
+        Conclui o fluxo de primeiro acesso (`POST /auth/primeiro-acesso/`), permitindo apenas a contas ativas
+        que ainda estejam com `precisa_redefinir_senha=True` trocar a senha temporária por uma definitiva
+        validada pela política de senhas do Django.
+
+        Recebe:
+            request (Request): Corpo JSON com `username`, `old_password` (temporária) e `new_password`.
+        Retorna:
+            Response: `200` confirmando a troca, `400` (`weak_password`) se a nova senha for fraca,
+            ou `401` (`invalid_credentials`) se as credenciais não conferirem, a conta estiver inativa ou já ativada.
+        """
         serializer = PrimeiroAcessoRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
@@ -346,6 +368,16 @@ class RedefinirSenhaAPIView(APIView):
         responses={200: MessageResponseSerializer},
     )
     def post(self, request):
+        """
+        Redefine a senha a partir do link temporário enviado por e-mail (`POST /auth/redefinir-senha/`).
+        Ao atualizar o hash da senha, invalida automaticamente tanto o próprio link de recuperação quanto
+        todos os tokens JWT abertos em outros dispositivos (via claim `sv`), além de limpar bloqueios do `axes`.
+
+        Recebe:
+            request (Request): Corpo JSON com `uid` (base64), `token` de recuperação e `new_password`.
+        Retorna:
+            Response: `200` ao salvar a nova senha, ou `400` com `code="link_invalido"` / `code="weak_password"`.
+        """
         serializer = RedefinirSenhaRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         dados = serializer.validated_data

@@ -24,15 +24,29 @@ SALT_DOWNLOAD = "ibintern.download"
 
 
 def armazenamento_remoto() -> bool:
+    """
+    Indica se a aplicação está configurada para salvar arquivos em um bucket S3 externo.
+    Usada no fluxo de download para decidir entre gerar uma URL pré-assinada do S3 ou um link local da API.
+
+    Recebe:
+        Nada (consulta `settings.STORAGE_BUCKET`).
+    Retorna:
+        bool: `True` quando há bucket S3 configurado; `False` no modo de disco local.
+    """
     return bool(getattr(settings, "STORAGE_BUCKET", ""))
 
 
 @lru_cache(maxsize=1)
 def _storage_para_links():
     """
-    Storage usado só para assinar links. Quando a API fala com o bucket por um endereço
-    interno (ex.: http://s3:9000 no Docker), o link precisa ser assinado com o endereço
-    que o navegador enxerga (STORAGE_PUBLIC_ENDPOINT_URL).
+    Devolve a instância de storage usada especificamente para assinar links de download no S3.
+    Quando a API conversa com o bucket por uma rede interna (ex.: `http://s3:9000` no Docker),
+    troca o endpoint pelo endereço público (`STORAGE_PUBLIC_ENDPOINT_URL`) para o navegador conseguir acessar.
+
+    Recebe:
+        Nada (lê `STORAGE_PUBLIC_ENDPOINT_URL` e `STORAGES['default']` das settings, com cache em memória).
+    Retorna:
+        Storage: `default_storage` ou uma instância `S3Storage` apontando para o endpoint público.
     """
     publico = getattr(settings, "STORAGE_PUBLIC_ENDPOINT_URL", "")
     if not publico:
@@ -45,6 +59,16 @@ def _storage_para_links():
 
 
 def _disposicao(nome_download: str, modo: str) -> str:
+    """
+    Monta o cabeçalho HTTP `Content-Disposition` (padrão RFC 5987, compatível com acentos)
+    embutido na URL pré-assinada do S3 para controlar se o navegador baixa ou exibe o PDF.
+
+    Recebe:
+        nome_download (str): Nome amigável sugerido para o arquivo (ex.: `contrato-12.pdf`).
+        modo (str): `"inline"` para pré-visualização no navegador ou `"attachment"` para download.
+    Retorna:
+        str: Valor formatado do cabeçalho `Content-Disposition`.
+    """
     tipo = "inline" if modo == "inline" else "attachment"
     # filename* (RFC 5987) aceita acentos no nome do arquivo.
     return f"{tipo}; filename*=UTF-8''{quote(nome_download)}"
@@ -52,10 +76,16 @@ def _disposicao(nome_download: str, modo: str) -> str:
 
 def gerar_link(arquivo, nome_download: str, modo: str = "attachment", request=None) -> dict:
     """
-    Gera um link temporário para `arquivo` (um FieldFile).
+    Gera um link temporário assinado para download ou visualização de contrato, relatório ou exportação,
+    evitando que os processos da API precisem transmitir os bytes do arquivo em produção.
 
-    `modo`: "attachment" (baixar) ou "inline" (abrir no navegador, ex.: pré-visualização).
-    Retorna {"url": ..., "expira_em": ISO-8601}.
+    Recebe:
+        arquivo (FieldFile): Campo de arquivo do model (`Contrato.arquivo`, `Relatorio.arquivo` ou `Exportacao.arquivo`).
+        nome_download (str): Nome do arquivo entregue ao cliente no momento do download.
+        modo (str): `"attachment"` (força download) ou `"inline"` (abre no navegador/iframe).
+        request (HttpRequest | None): Requisição atual, usada no modo local para montar URL absoluta.
+    Retorna:
+        dict: `{"url": str, "expira_em": str (ISO-8601)}`. Levanta `Http404` se `arquivo` estiver vazio.
     """
     if not arquivo:
         raise Http404
@@ -85,8 +115,16 @@ def gerar_link(arquivo, nome_download: str, modo: str = "attachment", request=No
 @xframe_options_exempt
 def servir_arquivo_assinado(request, token: str):
     """
-    View do modo local: entrega o arquivo de um link assinado e ainda válido.
-    Não exige login (o próprio link é a credencial, como no S3) e expira em STORAGE_LINK_EXPIRA.
+    Entrega o arquivo correspondente a um token assinado pela própria API (usado apenas em desenvolvimento,
+    sem bucket S3). Dispensa header JWT porque o token assinado já funciona como credencial temporária,
+    e permite abertura em `<iframe>` para pré-visualização no front-end.
+
+    Recebe:
+        request (HttpRequest): Requisição HTTP `GET /arquivos/<token>/`.
+        token (str): Token criptograficamente assinado por `gerar_link` contendo caminho, nome e modo.
+    Retorna:
+        FileResponse: Stream do arquivo com `Cache-Control: private, no-store`. Levanta `Http404` se o
+        token for inválido/expirado ou se o arquivo não existir no storage local.
     """
     try:
         dados = signing.loads(token, salt=SALT_DOWNLOAD, max_age=settings.STORAGE_LINK_EXPIRA)

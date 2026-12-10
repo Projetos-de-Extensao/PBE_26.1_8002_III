@@ -27,21 +27,58 @@ from django.utils import timezone
 logger = logging.getLogger("ibintern.exportacoes")
 
 def limite_itens() -> int:
-    # Proteção contra exportações gigantes num único pedido no worker.
+    """
+    Obtém a quantidade máxima de itens (PDFs no ZIP ou linhas no CSV) que o worker inclui
+    em uma única exportação, evitando consumo excessivo de disco temporário e tempo de worker.
+
+    Recebe:
+        Nada (lê `settings.EXPORTACAO_LIMITE_ITENS`, padrão 2000).
+    Retorna:
+        int: Limite máximo de itens processados por arquivo exportado.
+    """
     return int(getattr(settings, "EXPORTACAO_LIMITE_ITENS", 2000))
 
 
 def validade_horas() -> int:
+    """
+    Obtém por quantas horas o arquivo gerado por uma exportação permanece disponível para download
+    antes de ser considerado vencido e removido do bucket.
+
+    Recebe:
+        Nada (lê `settings.EXPORTACAO_VALIDADE_HORAS`, padrão 24).
+    Retorna:
+        int: Prazo de validade da exportação em horas.
+    """
     return int(getattr(settings, "EXPORTACAO_VALIDADE_HORAS", 24))
 
 
 def _nome_seguro(texto: str, limite: int = 40) -> str:
+    """
+    Sanitiza textos livres (matrícula, nome do aluno, nome da empresa) para compor nomes de arquivos
+    seguros dentro do ZIP, removendo barras, espaços e caracteres especiais que quebrariam caminhos.
+
+    Recebe:
+        texto (str): Texto original a ser limpo.
+        limite (int): Tamanho máximo do trecho resultante (padrão 40 caracteres).
+    Retorna:
+        str: Trecho contendo apenas letras, números, `_` e `-`, ou `"sem-nome"` se ficar vazio.
+    """
     texto = re.sub(r"[^\w\-]+", "-", (texto or "").strip(), flags=re.UNICODE).strip("-")
     return (texto or "sem-nome")[:limite]
 
 
 def processos_do_escopo(usuario, filtros: dict):
-    """Processos visíveis para o usuário (Secretaria: todos; Coordenação: sua área), com filtros."""
+    """
+    Monta o queryset de processos visíveis para quem pediu a exportação (todos para Secretaria;
+    apenas cursos da própria área para Coordenação), aplicando filtros opcionais e pré-carregando
+    contratos e relatórios para evitar consultas N+1 durante a montagem do arquivo no worker.
+
+    Recebe:
+        usuario (Usuario): Solicitante da exportação.
+        filtros (dict): Filtros validados no pedido (`status`, `curso`, `unidade`).
+    Retorna:
+        QuerySet[Processo]: Processos ordenados com `aluno__curso`, `contrato_set` e `relatorio_set` carregados.
+    """
     from core.models import Contrato, Processo, Relatorio
     from core.permissions import perfil_coordenador
 
@@ -61,12 +98,32 @@ def processos_do_escopo(usuario, filtros: dict):
 
 
 def _ultimo(lista):
+    """
+    Seleciona a versão mais recente (última enviada, ordenada por `id`) de uma coleção
+    pré-carregada de contratos ou relatórios de um processo.
+
+    Recebe:
+        lista (Iterable): Contratos ou relatórios associados ao processo.
+    Retorna:
+        Model | None: Último documento enviado ou `None` quando o processo ainda não possui envio.
+    """
     itens = list(lista)
     return itens[-1] if itens else None
 
 
 def _montar_zip(processos, documento: str, destino) -> int:
-    """Escreve no `destino` um ZIP com o último contrato/relatório de cada processo."""
+    """
+    Empacota em um arquivo ZIP (escrito direto em disco temporário, em blocos de 1 MB) o último
+    contrato ou relatório de cada processo filtrado, respeitando `limite_itens()` e ignorando
+    arquivos ausentes no storage sem abortar toda a exportação.
+
+    Recebe:
+        processos (Iterable[Processo]): Processos do escopo do solicitante.
+        documento (str): `"contrato"` ou `"relatorio"`.
+        destino (IO[bytes]): Arquivo binário aberto onde o ZIP será gravado.
+    Retorna:
+        int: Quantidade total de PDFs efetivamente adicionados ao pacote ZIP.
+    """
     total = 0
     max_itens = limite_itens()
     with zipfile.ZipFile(destino, "w", compression=zipfile.ZIP_DEFLATED) as zf:
@@ -94,6 +151,16 @@ def _montar_zip(processos, documento: str, destino) -> int:
 
 
 def _montar_csv(processos, destino) -> int:
+    """
+    Gera uma planilha CSV (UTF-8 com BOM e separador `;`, pronta para abrir no Excel) resumindo
+    dados do aluno, status do processo e situação do último contrato e relatório, limitada a `limite_itens()`.
+
+    Recebe:
+        processos (Iterable[Processo]): Processos visíveis e filtrados para o solicitante.
+        destino (IO[bytes]): Arquivo binário temporário onde o CSV será escrito sem fechar o descritor.
+    Retorna:
+        int: Quantidade de linhas de processos gravadas na planilha (sem contar o cabeçalho).
+    """
     texto = io.TextIOWrapper(destino, encoding="utf-8-sig", newline="")  # BOM: abre certo no Excel
     escritor = csv.writer(texto, delimiter=";")
     escritor.writerow([
@@ -126,6 +193,18 @@ def _montar_csv(processos, destino) -> int:
 
 @shared_task(bind=True, max_retries=2, acks_late=True, name="core.gerar_exportacao")
 def gerar_exportacao(self, exportacao_id: str):
+    """
+    Task assíncrona do Celery responsável por produzir o arquivo `.csv` ou `.zip` em segundo plano.
+    Marca o pedido como `processando`, monta o arquivo em disco temporário (sem estourar a RAM do worker),
+    envia o resultado para o bucket/storage e define `expira_em`. Em falhas transitórias fora do modo eager,
+    agenda até 2 retentativas antes de marcar o pedido como `falhou`.
+
+    Recebe:
+        self (Task): Instância da task Celery (`bind=True`) usada para controle de `retry`.
+        exportacao_id (str): UUID em string do registro `Exportacao` criado pela view.
+    Retorna:
+        None: O resultado é persistido diretamente nos campos do model `Exportacao` e no storage.
+    """
     from core.models import Exportacao
 
     try:
@@ -172,7 +251,16 @@ def gerar_exportacao(self, exportacao_id: str):
 
 
 def expirar(exportacao) -> bool:
-    """Apaga o arquivo de uma exportação vencida. Retorna True se ela expirou."""
+    """
+    Verifica se uma exportação concluída já ultrapassou seu horário `expira_em`; caso tenha vencido,
+    apaga o arquivo físico do bucket/storage para liberar espaço e muda o status para `expirada`.
+    Chamada tanto preguiçosamente ao consultar/baixar na API quanto pelo comando `limpar_exportacoes`.
+
+    Recebe:
+        exportacao (Exportacao): Instância da exportação a ser verificada.
+    Retorna:
+        bool: `True` se a exportação estava vencida e acabou de ser expirada; `False` caso contrário.
+    """
     from core.models import Exportacao
 
     if exportacao.status != Exportacao.Status.CONCLUIDA or not exportacao.expira_em:

@@ -16,6 +16,15 @@ from botocore.exceptions import ClientError, EndpointConnectionError
 
 
 def main() -> int:
+    """
+    Garante que o bucket S3 configurado em `STORAGE_BUCKET` exista antes de subir a API no Docker
+    ou rodar testes de integração no CI, aguardando até 60s (30 tentativas) pela inicialização do serviço S3.
+
+    Recebe:
+        Nada (lê `STORAGE_BUCKET`, `STORAGE_ENDPOINT_URL`, `STORAGE_REGION`, `STORAGE_ACCESS_KEY` e `STORAGE_SECRET_KEY` do ambiente).
+    Retorna:
+        int: Código de saída `0` se o bucket não estiver configurado, já existir ou for criado; `1` se falhar a conexão.
+    """
     bucket = os.environ.get("STORAGE_BUCKET", "").strip()
     if not bucket:
         print("STORAGE_BUCKET não definido; nada a fazer.")

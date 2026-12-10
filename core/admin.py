@@ -91,6 +91,15 @@ class ExportacaoAdmin(admin.ModelAdmin):
     readonly_fields = [f.name for f in Exportacao._meta.fields]
 
     def has_add_permission(self, request):
+        """
+        Impede a criação manual de pedidos de exportação pelo Django Admin, pois toda exportação
+        precisa passar pelas validações de escopo, cotas e enfileiramento da API (`POST /exportacoes/`).
+
+        Recebe:
+            request (HttpRequest): Requisição atual no painel administrativo.
+        Retorna:
+            bool: Sempre `False`.
+        """
         return False
 
 
