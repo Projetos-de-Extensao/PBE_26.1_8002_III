@@ -11,6 +11,9 @@ import os
 
 from django.core.asgi import get_asgi_application
 
+from setup.infraestrutura import validar_infraestrutura_obrigatoria
+
 os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'setup.settings')
 
+validar_infraestrutura_obrigatoria(contexto="ASGI")
 application = get_asgi_application()
