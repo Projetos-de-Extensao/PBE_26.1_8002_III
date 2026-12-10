@@ -178,7 +178,12 @@ STORAGE_BUCKET = os.environ.get('STORAGE_BUCKET', '').strip()
 # Validade dos links de download (segundos).
 STORAGE_LINK_EXPIRA = int(os.environ.get('STORAGE_LINK_EXPIRA', '300'))
 # Por quantas horas o arquivo de uma exportação fica disponível para download.
-EXPORTACAO_VALIDADE_HORAS = int(os.environ.get('EXPORTACAO_VALIDADE_HORAS', '24'))
+EXPORTACAO_VALIDADE_HORAS = int(os.environ.get('EXPORTACAO_VALIDADE_HORAS') or '24')
+# Limites de exportação: pedidos em andamento por pessoa (fila do worker), cota diária
+# por pessoa e máximo de itens gerados pelo worker num único arquivo.
+EXPORTACAO_MAX_EM_ANDAMENTO = int(os.environ.get('EXPORTACAO_MAX_EM_ANDAMENTO') or '3')
+EXPORTACAO_MAX_POR_DIA = int(os.environ.get('EXPORTACAO_MAX_POR_DIA') or '10')
+EXPORTACAO_LIMITE_ITENS = int(os.environ.get('EXPORTACAO_LIMITE_ITENS') or '2000')
 if STORAGE_BUCKET:
     STORAGES['default'] = {
         'BACKEND': 'storages.backends.s3.S3Storage',

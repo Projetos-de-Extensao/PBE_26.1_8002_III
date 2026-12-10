@@ -29,3 +29,8 @@ EMAIL_PORT = 2525
 EMAIL_HOST_USER = "test-user"
 EMAIL_HOST_PASSWORD = "test-password"
 DEFAULT_FROM_EMAIL = "notificacoes@ibintern.com.br"
+
+# Limites padrão de exportação nos testes (isolados do .env local).
+EXPORTACAO_MAX_EM_ANDAMENTO = 3
+EXPORTACAO_MAX_POR_DIA = 10
+EXPORTACAO_LIMITE_ITENS = 2000

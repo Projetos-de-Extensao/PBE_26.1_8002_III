@@ -202,6 +202,25 @@ class TestExportacao:
         assert resp.status_code == 409
         assert resp.data == {"detail": "Conflito."}
 
+    def test_limites_configuraveis_por_settings(self, secretaria, processo, processo_concluido, settings):
+        client = _cliente(secretaria)
+
+        settings.EXPORTACAO_MAX_EM_ANDAMENTO = 1
+        Exportacao.objects.create(solicitante_id=secretaria.pk, tipo="processos_csv")
+        assert client.post("/exportacoes/", {"tipo": "processos_csv"}, format="json").status_code == 409
+
+        Exportacao.objects.all().delete()
+        settings.EXPORTACAO_MAX_EM_ANDAMENTO = 5
+        settings.EXPORTACAO_MAX_POR_DIA = 1
+        settings.EXPORTACAO_LIMITE_ITENS = 1
+
+        primeiro = client.post("/exportacoes/", {"tipo": "processos_csv"}, format="json")
+        assert primeiro.status_code == 202
+        assert client.get(f"/exportacoes/{primeiro.data['id']}/").data["total_itens"] == 1
+
+        segundo = client.post("/exportacoes/", {"tipo": "processos_csv"}, format="json")
+        assert segundo.status_code == 409
+
     def test_exportacao_vencida_some(self, secretaria, processo):
         from datetime import timedelta
         from django.utils import timezone

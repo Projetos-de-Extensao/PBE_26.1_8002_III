@@ -26,7 +26,9 @@ from django.utils import timezone
 
 logger = logging.getLogger("ibintern.exportacoes")
 
-LIMITE_ITENS = 2000  # proteção contra exportações gigantes num único pedido
+def limite_itens() -> int:
+    # Proteção contra exportações gigantes num único pedido no worker.
+    return int(getattr(settings, "EXPORTACAO_LIMITE_ITENS", 2000))
 
 
 def validade_horas() -> int:
@@ -66,7 +68,10 @@ def _ultimo(lista):
 def _montar_zip(processos, documento: str, destino) -> int:
     """Escreve no `destino` um ZIP com o último contrato/relatório de cada processo."""
     total = 0
+    max_itens = limite_itens()
     with zipfile.ZipFile(destino, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        if max_itens <= 0:
+            return 0
         for processo in processos:
             doc = _ultimo(processo.contrato_set.all() if documento == "contrato" else processo.relatorio_set.all())
             if doc is None or not doc.arquivo:
@@ -83,7 +88,7 @@ def _montar_zip(processos, documento: str, destino) -> int:
                 logger.warning("Arquivo ausente no armazenamento: %s %s", documento, doc.id)
                 continue
             total += 1
-            if total >= LIMITE_ITENS:
+            if total >= max_itens:
                 break
     return total
 
@@ -97,21 +102,23 @@ def _montar_csv(processos, destino) -> int:
         "status_relatorio", "relatorio_fora_do_prazo",
     ])
     total = 0
-    for p in processos:
-        contrato = _ultimo(p.contrato_set.all())
-        relatorio = _ultimo(p.relatorio_set.all())
-        escritor.writerow([
-            p.id, p.aluno.matricula, p.aluno.nome, p.aluno.curso.nome, p.aluno.unidade, p.aluno.periodo,
-            p.nome_empresa, p.status, p.data_criacao.isoformat() if p.data_criacao else "",
-            contrato.status if contrato else "",
-            contrato.data_inicio.isoformat() if contrato and contrato.data_inicio else "",
-            contrato.data_termino.isoformat() if contrato and contrato.data_termino else "",
-            relatorio.status if relatorio else "",
-            "sim" if relatorio and relatorio.fora_do_prazo else "",
-        ])
-        total += 1
-        if total >= LIMITE_ITENS:
-            break
+    max_itens = limite_itens()
+    if max_itens > 0:
+        for p in processos:
+            contrato = _ultimo(p.contrato_set.all())
+            relatorio = _ultimo(p.relatorio_set.all())
+            escritor.writerow([
+                p.id, p.aluno.matricula, p.aluno.nome, p.aluno.curso.nome, p.aluno.unidade, p.aluno.periodo,
+                p.nome_empresa, p.status, p.data_criacao.isoformat() if p.data_criacao else "",
+                contrato.status if contrato else "",
+                contrato.data_inicio.isoformat() if contrato and contrato.data_inicio else "",
+                contrato.data_termino.isoformat() if contrato and contrato.data_termino else "",
+                relatorio.status if relatorio else "",
+                "sim" if relatorio and relatorio.fora_do_prazo else "",
+            ])
+            total += 1
+            if total >= max_itens:
+                break
     texto.flush()
     texto.detach()
     return total

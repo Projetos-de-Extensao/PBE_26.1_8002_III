@@ -1,5 +1,6 @@
 from datetime import timedelta
 
+from django.conf import settings
 from django.http import Http404
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema, inline_serializer
@@ -17,10 +18,14 @@ from .permissions import IsCoordenador, IsSecretaria
 from .services.indicadores import cursos_visiveis
 from .transacoes import enfileirar
 
-# Pedidos em andamento por pessoa: evita que alguém encha a fila do worker.
-MAX_EM_ANDAMENTO = 3
-# Cota diária por pessoa (cada pedido pode gerar um ZIP grande e ocupa o worker).
-MAX_POR_DIA = 10
+def _max_em_andamento() -> int:
+    # Pedidos em andamento por pessoa: evita que alguém encha a fila do worker.
+    return int(getattr(settings, "EXPORTACAO_MAX_EM_ANDAMENTO", 3))
+
+
+def _max_por_dia() -> int:
+    # Cota diária por pessoa (cada pedido pode gerar um ZIP grande e ocupa o worker).
+    return int(getattr(settings, "EXPORTACAO_MAX_POR_DIA", 10))
 
 
 class PedidoExportacaoSerializer(serializers.Serializer):
@@ -99,7 +104,7 @@ class ExportacoesAPIView(APIView):
         hoje = Exportacao.objects.filter(
             solicitante=request.user, criado_em__gte=timezone.now() - timedelta(days=1)
         ).count()
-        if em_andamento >= MAX_EM_ANDAMENTO or hoje >= MAX_POR_DIA:
+        if em_andamento >= _max_em_andamento() or hoje >= _max_por_dia():
             return Response({"detail": "Conflito."}, status=status.HTTP_409_CONFLICT)
 
         exportacao = Exportacao.objects.create(solicitante=request.user, tipo=tipo, filtros=dados)

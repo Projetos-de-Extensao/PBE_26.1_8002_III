@@ -65,7 +65,7 @@ python scripts/teste_carga.py --url http://localhost:8000 --usuarios 50 --duraca
 - **Escopo da Coordenação:** só vê e altera alunos e processos da própria área, e recebe a mesma resposta para aluno de outra área e matrícula inexistente.
 - **Campos protegidos:** status, aluno e responsáveis de um processo só mudam pelos fluxos de avaliação; senha e aceite da LGPD não podem ser definidos pela equipe.
 - **Arquivos:** bucket privado; links temporários (5 min por padrão) gerados só para quem tem acesso e registrados na auditoria; caminhos sem dados do aluno.
-- **Limites:** throttling por IP e por usuário (IP real atrás do proxy via `NUM_PROXIES`), bloqueio de login por matrícula após 5 erros, corpo de requisição até 6 MB, até 3 exportações em andamento e 10 por dia por pessoa.
+- **Limites:** throttling por IP e por usuário (IP real atrás do proxy via `NUM_PROXIES`), bloqueio de login por matrícula após 5 erros, corpo de requisição até 6 MB, e limites de exportação configuráveis por ambiente (`EXPORTACAO_MAX_EM_ANDAMENTO`, `EXPORTACAO_MAX_POR_DIA` e `EXPORTACAO_LIMITE_ITENS`; padrão: 3 em andamento, 10 por dia por pessoa e até 2000 itens por arquivo).
 - **Produção:** documentação da API fechada (`API_DOCS_PUBLICAS`), admin em caminho configurável (`ADMIN_URL`), API só em JSON, cabeçalhos de segurança (HSTS, nosniff, X-Frame-Options) também nas respostas de erro. O `check --deploy` avisa se o admin estiver em `/admin/` ou o Celery sem worker.
 
 ### Teste de estresse
