@@ -7,11 +7,18 @@ logger = logging.getLogger("ibintern.audit")
 
 
 def _ip(request):
-    if request is None:
-        return None
-    encaminhado = request.META.get("HTTP_X_FORWARDED_FOR")
-    ip = encaminhado.split(",")[0].strip() if encaminhado else request.META.get("REMOTE_ADDR")
-    return ip or None
+    """
+    Obtém o endereço IP real do autor da operação auditada delegando para `core.rede.ip_do_cliente`,
+    respeitando `NUM_PROXIES` para não gravar cabeçalhos `X-Forwarded-For` falsificados.
+
+    Recebe:
+        request (HttpRequest | None): Requisição HTTP associada à ação auditada.
+    Retorna:
+        str | None: Endereço IP confiável do cliente ou `None`.
+    """
+    from .rede import ip_do_cliente
+
+    return ip_do_cliente(request)
 
 
 def registrar(request, acao, objeto=None, usuario=None, **detalhes):

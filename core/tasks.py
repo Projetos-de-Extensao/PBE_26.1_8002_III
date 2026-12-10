@@ -5,6 +5,8 @@ from django.db import models
 from .enums import DiasDaSemana, Turno, StatusContrato, StatusProcesso, StatusRelatorio, Veredito
 from .models import Aluno, Contrato, FeatureFlag, HistoricoAvaliacaoContrato, HistoricoAvaliacaoRelatorio, Horarios, Relatorio
 from . import email_tasks
+# Registra a task de exportação no worker (o autodiscover do Celery só lê core/tasks.py).
+from .exportacoes import gerar_exportacao  # noqa: F401
 from .transacoes import enfileirar
 
 PREFIXO_REPROVACAO_AUTOMATICA = "Reprovação Automática pelo Sistema:"

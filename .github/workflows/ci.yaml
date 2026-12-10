@@ -34,10 +34,69 @@ jobs:
         env:
           DEBUG: "False"
           DJANGO_SECRET_KEY: ci-only-secret-key-with-enough-length-0123456789-abcdef
+          # Como deve estar em produção: admin fora do caminho padrão e Celery com worker.
+          ADMIN_URL: painel-ci/
+          CELERY_TASK_ALWAYS_EAGER: "False"
         run: uv run python manage.py check --deploy --fail-level WARNING
 
       - name: Executa os testes com pytest
         run: uv run pytest
+
+  integracao:
+    name: Integração (PostgreSQL + Redis + bucket S3)
+    runs-on: ubuntu-latest
+    needs: [api]
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ibintern
+          POSTGRES_PASSWORD: ibintern
+          POSTGRES_DB: ibintern
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U ibintern" --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      # A mesma suíte de testes, mas contra a infraestrutura real em vez de SQLite e memória.
+      TEST_DATABASE_URL: postgresql://ibintern:ibintern@localhost:5432/ibintern
+      REDIS_URL: redis://localhost:6379/1
+      STORAGE_BUCKET: ibintern-testes
+      STORAGE_ENDPOINT_URL: http://localhost:9000
+      STORAGE_REGION: us-east-1
+      STORAGE_ACCESS_KEY: ibinternlocal
+      STORAGE_SECRET_KEY: ibinternlocal
+
+    steps:
+      - name: Baixa o código
+        uses: actions/checkout@v4
+
+      - name: Sobe um bucket S3 local (RustFS)
+        run: >-
+          docker run -d --name s3 -p 9000:9000
+          -e RUSTFS_VOLUMES=/data -e RUSTFS_ADDRESS=0.0.0.0:9000
+          -e RUSTFS_ACCESS_KEY=ibinternlocal -e RUSTFS_SECRET_KEY=ibinternlocal
+          rustfs/rustfs:1.0.7
+
+      - name: Instala Python e uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.8.x"
+          enable-cache: true
+          python-version: "3.12"
+
+      - name: Instala dependências
+        run: uv sync --frozen --no-group docs
+
+      - name: Cria o bucket
+        run: uv run python scripts/criar_bucket.py
+
+      - name: Testes contra PostgreSQL, Redis e S3
+        run: uv run python -m pytest -q
 
   docker:
     name: Docker (PostgreSQL + Redis + gunicorn) e teste de carga
@@ -78,11 +137,12 @@ jobs:
   test:
     name: test
     runs-on: ubuntu-latest
-    needs: [api, docker]
+    needs: [api, integracao, docker]
     if: always()
     steps:
       - name: Todos os jobs passaram?
         run: |
-          echo "api=${{ needs.api.result }} docker=${{ needs.docker.result }}"
+          echo "api=${{ needs.api.result }} integracao=${{ needs.integracao.result }} docker=${{ needs.docker.result }}"
           test "${{ needs.api.result }}" = "success"
+          test "${{ needs.integracao.result }}" = "success"
           test "${{ needs.docker.result }}" = "success"

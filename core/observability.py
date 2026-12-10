@@ -34,6 +34,8 @@ def get_request_id() -> str:
 # ── Máscara de dados pessoais ────────────────────────────────────────────────
 
 _PADROES_SENSIVEIS = [
+    # Token de link assinado de download (vale como credencial enquanto não expira)
+    (re.compile(r"/arquivos/[^/\s]+/"), "/arquivos/[token]/"),
     # JWT (três blocos base64url separados por ponto)
     (re.compile(r"\beyJ[\w-]+\.[\w-]+\.[\w-]+\b"), "[token]"),
     # CPF formatado ou só dígitos (11 dígitos isolados; CNPJ tem 14 e não casa)
@@ -80,6 +82,15 @@ class JsonFormatter(logging.Formatter):
     _CAMPOS_PADRAO = set(vars(logging.makeLogRecord({})).keys()) | {"message", "asctime"}
 
     def format(self, record):
+        """
+        Serializa um evento de log em uma única linha JSON estruturada, aplicando máscara de dados
+        pessoais (CPF, e-mail, JWT e tokens de download) tanto nos campos extras quanto nos tracebacks.
+
+        Recebe:
+            record (logging.LogRecord): Registro de log emitido pela aplicação, DRF ou Celery.
+        Retorna:
+            str: Linha JSON pronta para stdout ou arquivo rotacionado.
+        """
         dados = {
             "ts": datetime.fromtimestamp(record.created, tz=timezone.utc).isoformat(timespec="milliseconds"),
             "level": record.levelname,
@@ -91,19 +102,28 @@ class JsonFormatter(logging.Formatter):
         # Campos extras passados via logger.info(..., extra={...})
         for chave, valor in vars(record).items():
             if chave not in self._CAMPOS_PADRAO and chave not in dados and not chave.startswith("_"):
-                dados[chave] = valor
+                dados[chave] = mascarar(valor) if isinstance(valor, str) else valor
         if record.exc_info:
-            dados["exc"] = self.formatException(record.exc_info)
+            # Tracebacks podem trazer dados (ex.: "Key (cpf)=(...)" de um IntegrityError).
+            dados["exc"] = mascarar(self.formatException(record.exc_info))
         return json.dumps(dados, ensure_ascii=False, default=str)
 
 
 # ── Middleware ───────────────────────────────────────────────────────────────
 
 def _ip_cliente(request) -> str:
-    encaminhado = request.META.get("HTTP_X_FORWARDED_FOR")
-    if encaminhado:
-        return encaminhado.split(",")[0].strip()
-    return request.META.get("REMOTE_ADDR", "")
+    """
+    Recupera o IP confiável do cliente para os logs de acesso HTTP usando a regra centralizada
+    de `NUM_PROXIES` em `core.rede.ip_do_cliente`.
+
+    Recebe:
+        request (HttpRequest): Requisição HTTP registrada pelo middleware de log.
+    Retorna:
+        str: Endereço IP do cliente ou string vazia `""` quando indisponível.
+    """
+    from .rede import ip_do_cliente
+
+    return ip_do_cliente(request) or ""
 
 
 class RequestLogMiddleware:
@@ -116,6 +136,16 @@ class RequestLogMiddleware:
         self.get_response = get_response
 
     def __call__(self, request):
+        """
+        Atribui ou propaga o cabeçalho `X-Request-ID` no contexto da requisição, mede a latência total
+        e emite o log estruturado de acesso com o caminho mascarado (ocultando tokens de `/arquivos/<token>/`)
+        e o ID interno do usuário autenticado.
+
+        Recebe:
+            request (HttpRequest): Requisição HTTP recebida.
+        Retorna:
+            HttpResponse: Resposta processada acrescida do cabeçalho `X-Request-ID`.
+        """
         recebido = request.headers.get("X-Request-ID", "")
         request_id = recebido if re.fullmatch(r"[\w-]{8,64}", recebido or "") else uuid.uuid4().hex
         request.request_id = request_id
@@ -138,16 +168,17 @@ class RequestLogMiddleware:
             )
             token_req = _request_id.set(request_id)
             _user_id.set(str(user_id) if user_id else "-")
+            caminho = mascarar(request.path)
             logger_requisicoes.log(
                 nivel,
                 "%s %s %s %sms",
                 request.method,
-                request.path,
+                caminho,
                 response.status_code,
                 duracao_ms,
                 extra={
                     "method": request.method,
-                    "path": request.path,
+                    "path": caminho,
                     "status": response.status_code,
                     "duration_ms": duracao_ms,
                     "ip": _ip_cliente(request),

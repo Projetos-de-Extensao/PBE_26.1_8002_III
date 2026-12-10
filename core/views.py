@@ -2,7 +2,7 @@ import os
 from django.shortcuts import get_object_or_404
 from django.db import IntegrityError
 from django.db.models import Prefetch
-from django.http import FileResponse, Http404
+from django.http import Http404
 from rest_framework.response import Response
 from rest_framework.pagination import PageNumberPagination
 from rest_framework import status, serializers
@@ -16,6 +16,7 @@ from .permissions import IsSecretaria, IsAluno, IsCoordenador, perfil_aluno, per
 from .services.email_service import EmailNotificationService
 from . import auditoria
 from .transacoes import enfileirar
+from .armazenamento import gerar_link
 from .models import RegistroAuditoria
 from core.enums import Veredito, StatusContrato, StatusRelatorio, StatusProcesso
 from rest_framework.exceptions import PermissionDenied
@@ -169,6 +170,17 @@ class AlunoAPIView(APIView):
         responses={200: AlunoSerializer}
     )
     def patch(self, request, *args, **kwargs):
+        """
+        Atualiza dados cadastrais de um aluno (`PATCH /aluno/?matricula_aluno=...`) usando
+        `AlunoAtualizacaoSerializer` para impedir alteração direta de senha ou aceite LGPD, bloquear
+        edição de CPF pela Coordenação e restringir coordenadores apenas a alunos e cursos da própria área.
+
+        Recebe:
+            request (Request): Query param `matricula_aluno` e corpo JSON parcial com os campos a atualizar.
+        Retorna:
+            Response: `200` com `{"detail": "updated"}`, `400` para dados/matrícula inválidos ou `404` se
+            o aluno não existir ou estiver fora da área do coordenador.
+        """
         if not is_user_staff(request.user):
             raise PermissionDenied("Alunos não podem alterar dados.")
         parsed_data = request.data
@@ -180,13 +192,16 @@ class AlunoAPIView(APIView):
                 return Response({"detail": "Aluno não encontrado"}, status=status.HTTP_404_NOT_FOUND)
             get_aluno_do_coordenador_ou_403(request.user, old_data)
 
-            serializer = AlunoSerializer(old_data, data=parsed_data, partial=True)
+            serializer = AlunoAtualizacaoSerializer(
+                old_data, data=parsed_data, partial=True,
+                pode_alterar_cpf=not is_coordenador_restrito(request.user),
+            )
             serializer.is_valid(raise_exception=True)
             novo_curso = serializer.validated_data.get('curso')
             if is_coordenador_restrito(request.user) and novo_curso and novo_curso.areaId.coordenador_id != perfil_coordenador(request.user).pk:
                 raise PermissionDenied("Você só pode mover alunos para cursos da sua área.")
             serializer.save()
-            auditoria.registrar(request, RegistroAuditoria.Acao.ALUNO_ALTERADO, old_data, campos=sorted(k for k in parsed_data.keys() if k != 'senha'))
+            auditoria.registrar(request, RegistroAuditoria.Acao.ALUNO_ALTERADO, old_data, campos=sorted(serializer.validated_data.keys()))
             return Response({"detail": "updated"}, status=status.HTTP_200_OK)
         else:
             return Response({"detail": "Matrícula não informada"}, status=status.HTTP_400_BAD_REQUEST)
@@ -242,6 +257,16 @@ class ProcessoAPIView(APIView):
         responses={201: ProcessoSerializer}
     )
     def post(self, request, *args, **kwargs):
+        """
+        Inicia um novo processo de estágio (`POST /processo/`), sempre com status `aberto` e vinculado
+        ao coordenador da área do curso do aluno. Garante que alunos abram processos apenas para si
+        mesmos e que coordenadores não descubram matrículas de outras áreas (mesmo erro de inexistente).
+
+        Recebe:
+            request (Request): Corpo JSON com `nome_empresa` e `matricula_aluno` (obrigatória para staff).
+        Retorna:
+            Response: `201` ao criar o processo, `400` para dados inválidos/fora de escopo, ou `409` em duplicidade.
+        """
         parsed_data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
         
         # UC-08: iniciar_processo (Regras de Negócio)
@@ -253,6 +278,14 @@ class ProcessoAPIView(APIView):
                 {"detail": "Secretaria/Coordenação deve selecionar a matrícula do aluno."},
                 status=status.HTTP_400_BAD_REQUEST
             )
+
+        # Coordenação: aluno fora da área tem a mesma resposta de matrícula inexistente,
+        # para não revelar quem existe em outras áreas.
+        if is_coordenador_restrito(request.user) and not Aluno.objects.filter(
+            matricula=parsed_data.get('matricula_aluno'),
+            curso__areaId__coordenador=perfil_coordenador(request.user),
+        ).exists():
+            raise serializers.ValidationError({"matricula_aluno": "Aluno não encontrado."})
 
         # Todo processo nasce "aberto": o status só avança pelo fluxo de avaliação.
         parsed_data['status'] = StatusProcesso.ABERTO
@@ -298,6 +331,16 @@ class ProcessoAPIView(APIView):
         responses={200: ProcessoSerializer}
     )
     def patch(self, request, *args, **kwargs):
+        """
+        Atualiza apenas dados cadastrais permitidos de um processo (`PATCH /processo/?processo_id=...`)
+        por meio de `ProcessoAtualizacaoSerializer` (`nome_empresa`), impedindo que status, aluno ou
+        responsáveis sejam alterados por fora dos fluxos formais de avaliação.
+
+        Recebe:
+            request (Request): Query param `processo_id` e corpo JSON parcial com `nome_empresa`.
+        Retorna:
+            Response: `200` com `{"detail": "updated"}`, `400` se faltar ID/dados inválidos, ou `404` sem acesso.
+        """
         if not is_user_staff(request.user):
             raise PermissionDenied("Alunos não podem alterar dados do processo.")
         parsed_data = request.data
@@ -305,10 +348,10 @@ class ProcessoAPIView(APIView):
         if id is not None:
             old_data = get_processo_seguro(id, request.user)
             
-            serializer = ProcessoSerializer(old_data, data=parsed_data, partial=True)
+            serializer = ProcessoAtualizacaoSerializer(old_data, data=parsed_data, partial=True)
             serializer.is_valid(raise_exception=True)
             serializer.save()
-            auditoria.registrar(request, RegistroAuditoria.Acao.PROCESSO_ALTERADO, old_data, campos=sorted(parsed_data.keys()))
+            auditoria.registrar(request, RegistroAuditoria.Acao.PROCESSO_ALTERADO, old_data, campos=sorted(serializer.validated_data.keys()))
             return Response({"detail": "updated"}, status=status.HTTP_200_OK)
         else:
             return Response({"detail": "Id não informado"}, status=status.HTTP_400_BAD_REQUEST)
@@ -615,40 +658,112 @@ class HorariosAPIView(APIView):
         serializer = HorariosSerializer(horarios, many=True)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
+LinkDownloadSerializer = inline_serializer(
+    name='LinkDownload',
+    fields={
+        'url': serializers.CharField(help_text="Link temporário para baixar ou abrir o PDF"),
+        'expira_em': serializers.DateTimeField(),
+    },
+)
+PARAMETRO_MODO = OpenApiParameter(
+    name='modo',
+    description='"inline" abre no navegador (pré-visualização); padrão: baixar.',
+    required=False,
+    type=str,
+)
+
+
+def _modo_download(request):
+    """
+    Determina a partir da query string (`?modo=inline`) se o link assinado deve instruir o navegador
+    a exibir o PDF na tela (pré-visualização) ou a baixá-lo como arquivo.
+
+    Recebe:
+        request (Request): Requisição DRF de download de contrato ou relatório.
+    Retorna:
+        str: `"inline"` quando `modo=inline`, ou `"attachment"` por padrão.
+    """
+    return "inline" if request.query_params.get('modo') == 'inline' else "attachment"
+
+
 class DownloadContratoAPIView(APIView):
-    # UC-06: fazer_download
+    """
+    UC-06: fazer_download.
+    Devolve um link temporário (padrão 5 min) para o PDF do contrato. Os bytes saem do
+    bucket direto para o navegador: o download não ocupa a API.
+    Acesso: o aluno dono do processo ou a Secretaria.
+    """
     permission_classes = [IsAluno | IsSecretaria]
 
     @extend_schema(
-        summary="Download de Contrato de Estágio",
-        description="Retorna o arquivo PDF do contrato. Acesso protegido para o dono do processo ou secretaria.",
-        responses={200: OpenApiTypes.BINARY}
+        summary="Link para baixar o contrato",
+        parameters=[PARAMETRO_MODO],
+        responses={200: LinkDownloadSerializer},
     )
     def get(self, request, id, *args, **kwargs):
-        if hasattr(request.user, 'coordenador') and not hasattr(request.user, 'secretaria'):
-            return Response({"detail": "Coordenadores não têm permissão para baixar contratos."}, status=status.HTTP_403_FORBIDDEN)
-        contrato = get_object_or_404(Contrato.objects.select_related('processoId__aluno'), id=id)
-        processo = contrato.processoId
-        
-        # Validação de permissão (Aluno só baixa o dele)
-        if not is_user_staff(request.user):
-            try:
-                aluno = perfil_aluno(request.user)
-                if processo.aluno != aluno:
-                    return Response({"detail": "Você não tem permissão para baixar este contrato."}, status=status.HTTP_403_FORBIDDEN)
-            except Aluno.DoesNotExist:
-                return Response({"detail": "Usuário não autorizado."}, status=status.HTTP_403_FORBIDDEN)
-                
+        """
+        Valida se o usuário é a Secretaria ou o próprio aluno dono do processo (bloqueando Coordenação
+        e terceiros com `404`), registra a operação na auditoria e devolve um link temporário assinado
+        para baixar ou pré-visualizar o PDF do contrato direto do bucket.
+
+        Recebe:
+            request (Request): Requisição autenticada (opcionalmente com `?modo=inline`).
+            id (int | str): ID do registro `Contrato`.
+        Retorna:
+            Response (200): JSON `{"url": ..., "expira_em": ...}`. Levanta `Http404` se inexistente ou sem permissão.
+        """
+        if is_coordenador_restrito(request.user):
+            raise Http404
+        contrato = get_object_or_404(Contrato.objects.select_related('processoId__aluno'), id=parse_id(id, 'id'))
+        if not is_user_staff(request.user) and contrato.processoId.aluno_id != request.user.pk:
+            raise Http404
         if not contrato.arquivo:
-            raise Http404("Arquivo não encontrado.")
-            
-        try:
-            arquivo_open = contrato.arquivo.open('rb')
-        except (FileNotFoundError, ValueError):
-            raise Http404("Arquivo físico não encontrado no servidor.")
-            
+            raise Http404
+
+        link = gerar_link(
+            contrato.arquivo, f"contrato-{contrato.id}.pdf", modo=_modo_download(request), request=request
+        )
         auditoria.registrar(request, RegistroAuditoria.Acao.CONTRATO_BAIXADO, contrato)
-        return FileResponse(arquivo_open, as_attachment=True, filename=os.path.basename(contrato.arquivo.name))
+        return Response(link, status=status.HTTP_200_OK)
+
+
+class DownloadRelatorioAPIView(APIView):
+    """
+    Link temporário para o PDF do relatório. Acesso: o aluno dono, a Secretaria
+    e a Coordenação da área do curso do aluno.
+    """
+    permission_classes = [IsAluno | IsSecretaria | IsCoordenador]
+
+    @extend_schema(
+        summary="Link para baixar o relatório",
+        parameters=[PARAMETRO_MODO],
+        responses={200: LinkDownloadSerializer},
+    )
+    def get(self, request, id, *args, **kwargs):
+        """
+        Verifica se o usuário tem acesso ao processo do relatório (aluno dono, Secretaria ou Coordenação
+        da área), grava auditoria de download e devolve um link temporário assinado para o PDF no bucket.
+
+        Recebe:
+            request (Request): Requisição autenticada (opcionalmente com `?modo=inline`).
+            id (int | str): ID do registro `Relatorio`.
+        Retorna:
+            Response (200): JSON `{"url": ..., "expira_em": ...}`. Levanta `Http404` se inexistente ou fora do escopo.
+        """
+        relatorio = get_object_or_404(
+            Relatorio.objects.select_related('processo_id__aluno__curso__areaId'), id=parse_id(id, 'id')
+        )
+        # Mesma regra de acesso do processo (dono, Secretaria ou Coordenação da área).
+        get_processo_seguro(relatorio.processo_id_id, request.user)
+        if not relatorio.arquivo:
+            raise Http404
+
+        link = gerar_link(
+            relatorio.arquivo, f"relatorio-{relatorio.id}.pdf", modo=_modo_download(request), request=request
+        )
+        auditoria.registrar(request, RegistroAuditoria.Acao.RELATORIO_BAIXADO, relatorio)
+        return Response(link, status=status.HTTP_200_OK)
+
 
 class AtualizarContratoAPIView(APIView):
     """

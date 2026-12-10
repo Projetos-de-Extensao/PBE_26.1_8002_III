@@ -42,6 +42,13 @@ INSTALLED_APPS = [
     'axes',
 ]
 
+# Endereço do Django Admin. Em produção, use um caminho não óbvio (ex.: ADMIN_URL=gestao-7f3k/).
+ADMIN_URL = os.environ.get('ADMIN_URL', 'admin/').strip('/') + '/'
+
+# Documentação da API (Swagger/Redoc). Em produção fica fechada por padrão: o mapa completo
+# das rotas ajuda quem tenta atacar a API. Libere com API_DOCS_PUBLICAS=True se precisar.
+API_DOCS_PUBLICAS = os.environ.get('API_DOCS_PUBLICAS', 'True' if DEBUG else 'False') == 'True'
+
 SPECTACULAR_SETTINGS = {
     'TITLE': 'IbIntern',
     'DESCRIPTION': 'Aplicação de gestão de estágios obrigatórios para IES',
@@ -59,6 +66,8 @@ SPECTACULAR_SETTINGS = {
 MIDDLEWARE = [
     'core.observability.RequestLogMiddleware',
     'corsheaders.middleware.CorsMiddleware',
+    # Recusa uploads acima do limite antes de receber o corpo (core/limites.py).
+    'core.limites.LimiteUploadMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
@@ -67,6 +76,10 @@ MIDDLEWARE = [
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
+    # Respostas de erro sem detalhes (400/401/404/409/429); ver core/respostas_seguras.py.
+    # Fica por dentro de Security/XFrame/CORS para que as respostas reescritas também
+    # levem os cabeçalhos de segurança.
+    'core.respostas_seguras.RespostasSegurasMiddleware',
     'axes.middleware.AxesMiddleware',
 ]
 
@@ -156,7 +169,60 @@ STORAGES = {
     'staticfiles': {'BACKEND': 'whitenoise.storage.CompressedManifestStaticFilesStorage'},
 }
 
+# ── Arquivos (contratos, relatórios e exportações) ──────────────────────────
+# Em produção os PDFs ficam num bucket S3 privado (Supabase Storage, AWS S3 ou compatível).
+# A API nunca transmite os bytes: ela gera um link temporário assinado e o navegador
+# baixa direto do bucket, sem ocupar os processos da API.
+# Sem STORAGE_BUCKET, os arquivos ficam em MEDIA_ROOT (uso local).
+STORAGE_BUCKET = os.environ.get('STORAGE_BUCKET', '').strip()
+# Validade dos links de download (segundos).
+STORAGE_LINK_EXPIRA = int(os.environ.get('STORAGE_LINK_EXPIRA', '300'))
+# Por quantas horas o arquivo de uma exportação fica disponível para download.
+EXPORTACAO_VALIDADE_HORAS = int(os.environ.get('EXPORTACAO_VALIDADE_HORAS') or '24')
+# Limites de exportação: pedidos em andamento por pessoa (fila do worker), cota diária
+# por pessoa e máximo de itens gerados pelo worker num único arquivo.
+EXPORTACAO_MAX_EM_ANDAMENTO = int(os.environ.get('EXPORTACAO_MAX_EM_ANDAMENTO') or '3')
+EXPORTACAO_MAX_POR_DIA = int(os.environ.get('EXPORTACAO_MAX_POR_DIA') or '10')
+EXPORTACAO_LIMITE_ITENS = int(os.environ.get('EXPORTACAO_LIMITE_ITENS') or '2000')
+if STORAGE_BUCKET:
+    STORAGES['default'] = {
+        'BACKEND': 'storages.backends.s3.S3Storage',
+        'OPTIONS': {
+            'bucket_name': STORAGE_BUCKET,
+            'endpoint_url': os.environ.get('STORAGE_ENDPOINT_URL') or None,
+            'region_name': os.environ.get('STORAGE_REGION') or None,
+            'access_key': os.environ.get('STORAGE_ACCESS_KEY') or None,
+            'secret_key': os.environ.get('STORAGE_SECRET_KEY') or None,
+            # Bucket privado: nada é público, todo acesso é por link assinado.
+            'default_acl': None,
+            'querystring_auth': True,
+            'querystring_expire': STORAGE_LINK_EXPIRA,
+            'file_overwrite': False,
+            'signature_version': 's3v4',
+            # Supabase Storage e buckets locais usam endereçamento por caminho.
+            'addressing_style': os.environ.get('STORAGE_ADDRESSING_STYLE', 'path'),
+            # URL pública do bucket para os links (útil quando o endpoint interno é outro, ex.: Docker).
+            'custom_domain': None,
+        },
+    }
+    if os.environ.get('STORAGE_PUBLIC_ENDPOINT_URL'):
+        # Links assinados com o endereço que o navegador enxerga (ex.: http://localhost:9000 no Docker).
+        STORAGE_PUBLIC_ENDPOINT_URL = os.environ['STORAGE_PUBLIC_ENDPOINT_URL'].rstrip('/')
+
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
+
+# Quantos proxies da nossa infraestrutura ficam na frente da API (Render: 1). Define de onde
+# sai o IP do cliente no throttling, no bloqueio de login, na auditoria e nos logs.
+# 0 = usa a conexão direta (REMOTE_ADDR), como no desenvolvimento local.
+NUM_PROXIES = int(os.environ.get('NUM_PROXIES', '0' if DEBUG else '1'))
+
+# Maior corpo de requisição aceito (uploads de PDF de até 5 MB + folga do multipart).
+LIMITE_CORPO_REQUISICAO = int(os.environ.get('LIMITE_CORPO_REQUISICAO', str(6 * 1024 * 1024)))
+FILE_UPLOAD_HANDLERS = [
+    'core.limites.LimiteUploadHandler',
+    'django.core.files.uploadhandler.MemoryFileUploadHandler',
+    'django.core.files.uploadhandler.TemporaryFileUploadHandler',
+]
 
 REST_FRAMEWORK = {
     'DEFAULT_SCHEMA_CLASS': 'drf_spectacular.openapi.AutoSchema',
@@ -168,7 +234,8 @@ REST_FRAMEWORK = {
         'rest_framework.filters.OrderingFilter',
     ],
     'DEFAULT_AUTHENTICATION_CLASSES': [
-        'rest_framework_simplejwt.authentication.JWTAuthentication',
+        # JWT que também confere a senha atual e se a conta está ativa (user_auth/sessao.py).
+        'user_auth.sessao.AutenticacaoJWT',
     ],
     'DEFAULT_PERMISSION_CLASSES': [
         'rest_framework.permissions.IsAuthenticated',
@@ -182,13 +249,20 @@ REST_FRAMEWORK = {
     # Protege a API contra abuso. O limite anônimo é por IP e vale para o login de
     # toda a rede do campus, por isso não pode ser muito baixo; a força bruta de senha
     # já é bloqueada por usuário pelo django-axes.
+    # IP do cliente atrás do proxy (ver NUM_PROXIES e core/rede.py).
+    'NUM_PROXIES': NUM_PROXIES,
     'DEFAULT_THROTTLE_RATES': {
         'anon': os.environ.get('THROTTLE_ANON', '300/hour'),
         'user': os.environ.get('THROTTLE_USER', '5000/hour'),
         # Pedidos de "esqueci minha senha" por IP (evita uso para spam de e-mails)
         'recuperar_senha': os.environ.get('THROTTLE_RECUPERAR_SENHA', '5/hour'),
     },
+    # OPTIONS não descreve as rotas (o preflight do CORS é respondido antes, pelo corsheaders).
+    'DEFAULT_METADATA_CLASS': None,
 }
+if not DEBUG:
+    # Em produção a API só responde JSON (sem a interface navegável do DRF).
+    REST_FRAMEWORK['DEFAULT_RENDERER_CLASSES'] = ['rest_framework.renderers.JSONRenderer']
 
 SIMPLE_JWT = {
     'ACCESS_TOKEN_LIFETIME': timedelta(minutes=60), # Token de curta duração por segurança
@@ -196,6 +270,7 @@ SIMPLE_JWT = {
     'AUTH_HEADER_TYPES': ('Bearer',),
     'ROTATE_REFRESH_TOKENS': True,
     'BLACKLIST_AFTER_ROTATION': True, # Invalida tokens antigos quando um novo é gerado
+    'TOKEN_REFRESH_SERIALIZER': 'user_auth.sessao.RenovarTokenSerializer',
 }
 
 # Segurança: O Argon2 é utilizado como hasher primário,
@@ -295,6 +370,8 @@ AXES_LOCKOUT_PARAMETERS = [['username', 'ip_address']]
 # O login da API recebe a matrícula no campo "username". Sem isto o axes procuraria o campo
 # "matricula" (USERNAME_FIELD), gravaria as falhas sem usuário e bloquearia o IP inteiro.
 AXES_USERNAME_FORM_FIELD = 'username'
+# Mesmo IP do throttling: X-Forwarded-For forjado não escapa do bloqueio.
+AXES_CLIENT_IP_CALLABLE = 'core.rede.ip_do_cliente'
 AXES_RESET_ON_SUCCESS = True  # Reseta o contador quando o login é bem-sucedido
 AXES_VERBOSE = True
 
@@ -397,6 +474,17 @@ if SENTRY_DSN:
     from sentry_sdk.integrations.django import DjangoIntegration
 
     def _sentry_before_send(event, hint):
+        """
+        Higieniza qualquer evento de erro antes do envio externo ao Sentry/GlitchTip: mascara CPF,
+        e-mail e tokens nas mensagens de exceção e de log, e remove o corpo (`data`) e os filtros
+        da URL (`query_string`) para garantir conformidade com a LGPD.
+
+        Recebe:
+            event (dict): Payload do erro montado pelo SDK do Sentry.
+            hint (dict): Metadados auxiliares da exceção capturada pelo SDK.
+        Retorna:
+            dict: O próprio `event` já sem dados pessoais sensíveis.
+        """
         from core.observability import mascarar
         for excecao in (event.get('exception') or {}).get('values', []):
             if excecao.get('value'):
@@ -404,6 +492,8 @@ if SENTRY_DSN:
         if event.get('logentry', {}).get('message'):
             event['logentry']['message'] = mascarar(event['logentry']['message'])
         event.get('request', {}).pop('data', None)
+        # Filtros da URL podem conter dados pessoais (ex.: ?cpf=).
+        event.get('request', {}).pop('query_string', None)
         return event
 
     sentry_sdk.init(

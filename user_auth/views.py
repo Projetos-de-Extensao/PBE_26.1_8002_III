@@ -10,6 +10,8 @@ from rest_framework.response import Response
 from rest_framework import status
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework_simplejwt.tokens import RefreshToken
+from django.contrib.auth.signals import user_logged_in
+from .sessao import conta_liberada, emitir_tokens
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
 from django.contrib.auth import get_user_model
@@ -41,6 +43,17 @@ class LoginAPIView(APIView):
         responses={200: LoginResponseSerializer},
     )
     def post(self, request):
+        """
+        Autentica o usuário por matrícula e senha (`POST /auth/login/`), verificando bloqueio por tentativas
+        no `django-axes`, ocultando a diferença entre aluno inativo e senha incorreta (ambos 401), exigindo
+        troca de senha no primeiro acesso (400 `primeiro_acesso`) e emitindo JWTs vinculados à versão da senha.
+
+        Recebe:
+            request (Request): Corpo JSON com `username` (matrícula) e `password`.
+        Retorna:
+            Response: `200` com `access` e `refresh`, `400` se exigir primeiro acesso, `401` para credenciais
+            inválidas/conta inativa, ou `429` se a combinação matrícula+IP estiver bloqueada.
+        """
         serializer = LoginRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
@@ -73,9 +86,10 @@ class LoginAPIView(APIView):
 
         aluno = Aluno.objects.filter(pk=user.pk).only('is_ativo').first()
         if aluno is not None and not aluno.is_ativo:
+            # Mesma resposta de credenciais inválidas: não revela que a conta existe.
             return Response(
-                {"detail": "Cadastro de aluno inativo. Procure a Secretaria.", "code": "inactive_user"},
-                status=status.HTTP_403_FORBIDDEN,
+                {"detail": "Matrícula ou senha inválidos.", "code": "invalid_credentials"},
+                status=status.HTTP_401_UNAUTHORIZED,
             )
 
         if user.precisa_redefinir_senha:
@@ -84,10 +98,12 @@ class LoginAPIView(APIView):
                     "detail": "Você precisa redefinir sua senha antes de continuar.",
                     "code": "primeiro_acesso",
                 },
-                status=status.HTTP_403_FORBIDDEN,
+                status=status.HTTP_400_BAD_REQUEST,
             )
 
-        refresh = RefreshToken.for_user(user)
+        refresh = emitir_tokens(user)
+        # Atualiza last_login e zera o contador de tentativas erradas do axes.
+        user_logged_in.send(sender=user.__class__, request=request, user=user)
         auditoria.registrar(request, RegistroAuditoria.Acao.LOGIN, usuario=user)
         return Response(
             {
@@ -112,6 +128,17 @@ class PrimeiroAcessoAPIView(APIView):
         responses={200: MessageResponseSerializer},
     )
     def post(self, request):
+        """
+        Conclui o fluxo de primeiro acesso (`POST /auth/primeiro-acesso/`), permitindo apenas a contas ativas
+        que ainda estejam com `precisa_redefinir_senha=True` trocar a senha temporária por uma definitiva
+        validada pela política de senhas do Django.
+
+        Recebe:
+            request (Request): Corpo JSON com `username`, `old_password` (temporária) e `new_password`.
+        Retorna:
+            Response: `200` confirmando a troca, `400` (`weak_password`) se a nova senha for fraca,
+            ou `401` (`invalid_credentials`) se as credenciais não conferirem, a conta estiver inativa ou já ativada.
+        """
         serializer = PrimeiroAcessoRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
@@ -120,7 +147,8 @@ class PrimeiroAcessoAPIView(APIView):
         new_password = serializer.validated_data["new_password"]
 
         user = authenticate(request, username=username, password=old_password)
-        if user is None:
+        # Só vale para quem ainda está com a senha temporária e tem a conta ativa.
+        if user is None or not user.precisa_redefinir_senha or not conta_liberada(user):
             return Response(
                 {"detail": "Matrícula ou senha temporária inválidos.", "code": "invalid_credentials"},
                 status=status.HTTP_401_UNAUTHORIZED,
@@ -340,6 +368,16 @@ class RedefinirSenhaAPIView(APIView):
         responses={200: MessageResponseSerializer},
     )
     def post(self, request):
+        """
+        Redefine a senha a partir do link temporário enviado por e-mail (`POST /auth/redefinir-senha/`).
+        Ao atualizar o hash da senha, invalida automaticamente tanto o próprio link de recuperação quanto
+        todos os tokens JWT abertos em outros dispositivos (via claim `sv`), além de limpar bloqueios do `axes`.
+
+        Recebe:
+            request (Request): Corpo JSON com `uid` (base64), `token` de recuperação e `new_password`.
+        Retorna:
+            Response: `200` ao salvar a nova senha, ou `400` com `code="link_invalido"` / `code="weak_password"`.
+        """
         serializer = RedefinirSenhaRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         dados = serializer.validated_data
@@ -372,10 +410,8 @@ class RedefinirSenhaAPIView(APIView):
         user.precisa_redefinir_senha = False
         user.save(update_fields=["password", "precisa_redefinir_senha"])
 
-        # Encerra as sessões abertas (refresh tokens) em outros dispositivos.
-        from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
-        for outstanding in OutstandingToken.objects.filter(user=user):
-            BlacklistedToken.objects.get_or_create(token=outstanding)
+        # As sessões abertas em outros dispositivos caem sozinhas: os tokens levam a
+        # "versão da sessão", derivada do hash da senha (user_auth/sessao.py).
 
         # Libera um eventual bloqueio por tentativas de login erradas.
         from axes.utils import reset as axes_reset

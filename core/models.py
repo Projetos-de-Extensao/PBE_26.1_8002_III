@@ -1,3 +1,4 @@
+import uuid
 from django.db.models import ProtectedError
 from core.enums import StatusRelatorio
 from django.template.defaultfilters import default
@@ -403,6 +404,9 @@ class RegistroAuditoria(models.Model):
         CONTRATO_ALTERADO = 'contrato_alterado', 'Dados do contrato alterados'
         CONTRATO_AVALIADO = 'contrato_avaliado', 'Contrato avaliado'
         CONTRATO_BAIXADO = 'contrato_baixado', 'Contrato baixado'
+        RELATORIO_BAIXADO = 'relatorio_baixado', 'Relatório baixado'
+        EXPORTACAO_SOLICITADA = 'exportacao_solicitada', 'Exportação solicitada'
+        EXPORTACAO_BAIXADA = 'exportacao_baixada', 'Exportação baixada'
         RELATORIO_ENVIADO = 'relatorio_enviado', 'Relatório enviado'
         RELATORIO_ALTERADO = 'relatorio_alterado', 'Relatório alterado'
         RELATORIO_AVALIADO = 'relatorio_avaliado', 'Relatório avaliado'
@@ -439,3 +443,55 @@ def limpar_cache_feature_flag(sender, instance, **kwargs):
     """
     from django.core.cache import cache
     cache.delete(FeatureFlag.chave_cache(instance.name))
+
+
+class Exportacao(models.Model):
+    """
+    Pedido de exportação de documentos, processado em segundo plano (Celery).
+
+    A API só registra o pedido e responde na hora; um worker monta o arquivo (ZIP ou CSV),
+    guarda no bucket e o usuário baixa por link temporário. Assim exportações grandes não
+    ocupam os processos da API.
+    """
+
+    class Tipo(models.TextChoices):
+        CONTRATOS = 'contratos', 'Contratos (ZIP de PDFs)'
+        RELATORIOS = 'relatorios', 'Relatórios (ZIP de PDFs)'
+        PROCESSOS_CSV = 'processos_csv', 'Planilha de processos (CSV)'
+
+    class Status(models.TextChoices):
+        PENDENTE = 'pendente', 'Na fila'
+        PROCESSANDO = 'processando', 'Processando'
+        CONCLUIDA = 'concluida', 'Pronta'
+        FALHOU = 'falhou', 'Falhou'
+        EXPIRADA = 'expirada', 'Expirada'
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    solicitante = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='exportacoes',
+    )
+    tipo = models.CharField(max_length=20, choices=Tipo.choices)
+    filtros = models.JSONField(default=dict, blank=True)
+    status = models.CharField(max_length=15, choices=Status.choices, default=Status.PENDENTE, db_index=True)
+    arquivo = models.FileField(upload_to='exportacoes/', null=True, blank=True)
+    total_itens = models.PositiveIntegerField(default=0)
+    criado_em = models.DateTimeField(auto_now_add=True)
+    iniciado_em = models.DateTimeField(null=True, blank=True)
+    concluido_em = models.DateTimeField(null=True, blank=True)
+    expira_em = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        verbose_name = "Exportação"
+        verbose_name_plural = "Exportações"
+        ordering = ['-criado_em']
+
+    def __str__(self):
+        """
+        Formata uma descrição legível do pedido de exportação para exibição em listagens e no Django Admin.
+
+        Recebe:
+            Nada.
+        Retorna:
+            str: Tipo legível, status atual e data/hora de criação (ex.: `"Planilha de processos (CSV) · Pronta · 10/12/2026 11:00"`).
+        """
+        return f"{self.get_tipo_display()} · {self.get_status_display()} · {self.criado_em:%d/%m/%Y %H:%M}"

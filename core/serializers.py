@@ -69,15 +69,16 @@ class NestedAlunoSerializer(serializers.ModelSerializer):
         model = Aluno
         fields = ["nome", "matricula"]
 
+# A matrícula da equipe é o login dela: não aparece para quem só consulta o processo.
 class NestedCoordenacaoSerializer(serializers.ModelSerializer):
     class Meta:
         model = Coordenador
-        fields = ["nome", "matricula", "area", "unidade"]
+        fields = ["nome", "area", "unidade"]
 
 class NestedSecretariaSerializer(serializers.ModelSerializer):
     class Meta:
         model = Secretaria
-        fields = ["nome", "matricula", "unidade"]
+        fields = ["nome", "unidade"]
 
 class AlunoSerializer(serializers.ModelSerializer):
     """
@@ -103,11 +104,18 @@ class AlunoSerializer(serializers.ModelSerializer):
         }
 
     def to_representation(self, instance):
+        """
+        Converte a instância de `Aluno` em dicionário de saída da API, mascarando os dígitos das pontas
+        do CPF para proteger o dado pessoal nas listagens e consultas.
+
+        Recebe:
+            instance (Aluno): Objeto do aluno recuperado do banco.
+        Retorna:
+            dict: Dados serializados do aluno com o campo `cpf` mascarado (`***.456.789-**`).
+        """
         data = super().to_representation(instance)
-        if 'cpf' in data and data['cpf']:
-            cpf_original = data['cpf']
-            if len(cpf_original) >= 11:
-                data['cpf'] = f"***.***.{cpf_original[-5:]}"
+        if data.get('cpf'):
+            data['cpf'] = mascarar_cpf(data['cpf'])
         return data
 
     def validate(self, attrs):
@@ -131,10 +139,53 @@ class AlunoSerializer(serializers.ModelSerializer):
         instance.save()
         return instance
 
+class AlunoAtualizacaoSerializer(AlunoSerializer):
+    """
+    PATCH /aluno/. Senha só muda pelo fluxo de redefinição (com a política de senha) e o
+    aceite da LGPD só pode ser dado pelo próprio titular. A Coordenação não altera CPF.
+    """
+    senha = None
+
+    class Meta(AlunoSerializer.Meta):
+        fields = ['nome', 'email', 'cpf', 'is_ativo', 'unidade', 'periodo', 'curso', 'curso_nome', 'processos']
+
+    def __init__(self, *args, pode_alterar_cpf=True, **kwargs):
+        """
+        Configura o serializer usado no `PATCH /aluno/`, bloqueando edição de senha/matrícula/LGPD e
+        tornando o `cpf` somente leitura quando o autor da requisição é da Coordenação.
+
+        Recebe:
+            *args, **kwargs: Argumentos padrão de `ModelSerializer`.
+            pode_alterar_cpf (bool): `True` para Secretaria; `False` para Coordenação restrita.
+        Retorna:
+            None.
+        """
+        super().__init__(*args, **kwargs)
+        if not pode_alterar_cpf:
+            self.fields['cpf'].read_only = True
+
+
+def mascarar_cpf(cpf: str) -> str:
+    """
+    Oculta os três primeiros dígitos e os dois dígitos verificadores do CPF para exibição segura
+    nas respostas JSON da API e no Django Admin (`123.456.789-09` -> `***.456.789-**`).
+
+    Recebe:
+        cpf (str): CPF com ou sem pontuação.
+    Retorna:
+        str: CPF parcialmente mascarado, ou `'***'` caso o valor não possua 11 dígitos numéricos.
+    """
+    digitos = ''.join(c for c in str(cpf) if c.isdigit())
+    if len(digitos) != 11:
+        return '***'
+    return f"***.{digitos[3:6]}.{digitos[6:9]}-**"
+
+
 class ProcessoSerializer(serializers.ModelSerializer):
     matricula_aluno = serializers.SlugRelatedField(slug_field='matricula', queryset=Aluno.objects.all(), source='aluno', required=False)
-    matricula_secretaria = serializers.SlugRelatedField(slug_field='matricula', queryset=Secretaria.objects.all(), source='secretaria', required=False)
-    matricula_coordenacao = serializers.SlugRelatedField(slug_field='matricula', queryset=Coordenador.objects.all(), source='coordenacao', required=False)
+    # Matrículas da equipe são login: aceitas na escrita, nunca devolvidas.
+    matricula_secretaria = serializers.SlugRelatedField(slug_field='matricula', queryset=Secretaria.objects.all(), source='secretaria', required=False, write_only=True)
+    matricula_coordenacao = serializers.SlugRelatedField(slug_field='matricula', queryset=Coordenador.objects.all(), source='coordenacao', required=False, write_only=True)
 
     aluno_id = serializers.CharField(source='aluno.id', read_only=True)
     aluno_nome = serializers.CharField(source='aluno.nome', read_only=True)
@@ -254,6 +305,8 @@ class ContratoSerializer(serializers.ModelSerializer):
         fields = [
             "id", "arquivo", 'status', 'conflito_grade'
         ]
+        # O arquivo só sai por link temporário e auditado (/contrato/<id>/download/).
+        extra_kwargs = {'arquivo': {'write_only': True}}
         read_only_fields = ["id", "status", "data_upload", "cnpj_empresa", "nome_empresa",
             "data_inicio", "data_termino", "apolice_seguro", "plano_atividade",
             "assinatura_aluno", "assinatura_empresa", "assinatura_faculdade",
@@ -270,7 +323,8 @@ class RelatorioSerializer(serializers.ModelSerializer):
             'status', 'fora_do_prazo'
         ]
         read_only_fields = ['id', 'data_upload', 'processo_id', 'status', 'fora_do_prazo']
-        extra_kwargs = {'arquivo': {'required': True, 'allow_null': False}}
+        # O arquivo só sai por link temporário e auditado (/relatorio/<id>/download/).
+        extra_kwargs = {'arquivo': {'required': True, 'allow_null': False, 'write_only': True}}
 
     def validate_arquivo(self, arquivo):
         try:
@@ -395,3 +449,13 @@ class MeuHistoricoSerializer(serializers.Serializer):
     observacoes = serializers.CharField()
     justificativa = serializers.CharField(allow_blank=True)
 
+
+
+class ProcessoAtualizacaoSerializer(serializers.ModelSerializer):
+    """
+    PATCH /processo/: só dados cadastrais. Status, aluno e responsáveis mudam apenas pelos
+    fluxos de avaliação, para que ninguém conclua ou transfira um processo por fora deles.
+    """
+    class Meta:
+        model = Processo
+        fields = ['nome_empresa']

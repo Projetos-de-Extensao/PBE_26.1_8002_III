@@ -8,7 +8,8 @@
 services:
   web:
     command: >
-      sh -c "python manage.py migrate --noinput &&
+      sh -c "python scripts/criar_bucket.py &&
+             python manage.py migrate --noinput &&
              python seed.py &&
              gunicorn setup.wsgi:application --bind 0.0.0.0:8000
              --workers $${WEB_CONCURRENCY:-4} --timeout 60"
