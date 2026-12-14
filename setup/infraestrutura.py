@@ -7,7 +7,7 @@ subir usando fallbacks locais (SQLite, cache em memória, pasta `media/` ou Cele
 """
 import os
 import sys
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from django.core.exceptions import ImproperlyConfigured
 
@@ -73,7 +73,9 @@ def invocado_via_cli_celery(argv=None) -> bool:
     args = list(sys.argv if argv is None else argv)
     if not args or not args[0]:
         return False
-    caminho = Path(args[0])
+    # Normaliza as barras: no Linux, `Path` não reconhece a barra invertida como separador, e um
+    # caminho do Windows (pasta Scripts do venv) viraria um nome só e não seria reconhecido.
+    caminho = PurePosixPath(args[0].replace("\\", "/"))
     if caminho.stem.lower() == "celery":
         return True
     partes = [p.lower() for p in caminho.parts]
