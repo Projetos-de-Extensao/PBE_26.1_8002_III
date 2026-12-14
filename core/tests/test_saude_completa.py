@@ -6,6 +6,7 @@ from django.core.cache import cache
 from rest_framework.test import APIClient
 
 from core import saude
+from core.armazenamento import armazenamento_remoto
 
 
 @pytest.fixture(autouse=True)
@@ -17,13 +18,15 @@ def _limpa_cache():
 
 @pytest.mark.django_db
 class TestSaudeCompleta:
-    def test_sem_fila_nem_bucket_mostra_desligado(self, settings):
+    def test_sem_fila_mostra_desligado(self, settings):
         settings.CELERY_TASK_ALWAYS_EAGER = True
         resp = APIClient().get("/saude/completa/")
         assert resp.status_code == 200
         assert resp.json() == {
             "status": "ok", "banco": "ok", "cache": "ok",
-            "fila": "desligado", "worker": "desligado", "armazenamento": "desligado",
+            "fila": "desligado", "worker": "desligado",
+            # No job de integração do CI há um bucket S3 real, e ele precisa responder.
+            "armazenamento": "ok" if armazenamento_remoto() else "desligado",
         }
 
     def test_componente_fora_do_ar_responde_503_sem_detalhes(self):
