@@ -192,6 +192,10 @@ uv run mkdocs serve
 
 Detalhes e pendências que dependem da instituição: [docs/Transicao/operacao_lgpd.md](docs/Transicao/operacao_lgpd.md).
 
+O que mudou na preparação para a entrega: [docs/Transicao/mudancas.md](docs/Transicao/mudancas.md). Plano de homologação e monitoramento: [docs/Transicao/deploy_homologacao.md](docs/Transicao/deploy_homologacao.md).
+
+Monitoramento: `GET /saude/` (banco e cache, para o balanceador) e `GET /saude/completa/` (também fila, worker do Celery e bucket; 503 se algo configurado falhar).
+
 ---
 
 ## ☁️ Deploy
