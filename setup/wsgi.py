@@ -11,6 +11,9 @@ import os
 
 from django.core.wsgi import get_wsgi_application
 
+from setup.infraestrutura import validar_infraestrutura_obrigatoria
+
 os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'setup.settings')
 
+validar_infraestrutura_obrigatoria(contexto="WSGI")
 application = get_wsgi_application()

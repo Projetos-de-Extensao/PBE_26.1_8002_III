@@ -2,8 +2,13 @@ import os
 
 from celery import Celery
 
+from setup.infraestrutura import invocado_via_cli_celery, validar_infraestrutura_obrigatoria
+
 # Set the default Django settings module for the 'celery' program.
 os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'setup.settings')
+
+if invocado_via_cli_celery():
+    validar_infraestrutura_obrigatoria(contexto="Celery")
 
 # Instância do Celery. Responsável por gerenciar as filas de tarefas em background
 # (como processamento de PDF via IA e envio de emails), melhorando o tempo de resposta da API.
@@ -22,10 +27,17 @@ app.autodiscover_tasks()
 
 # ── Logs das tasks ───────────────────────────────────────────────────────────
 # Cada task usa o próprio id como request_id nos logs, para rastrear a execução.
-from celery.signals import task_failure, task_prerun, task_retry  # noqa: E402
+from celery.signals import beat_init, task_failure, task_prerun, task_retry, worker_init  # noqa: E402
 import logging  # noqa: E402
 
 _logger_tasks = logging.getLogger("ibintern.tasks")
+
+
+@worker_init.connect
+@beat_init.connect
+def _validar_infra_worker(**kwargs):
+    """Impede a subida do worker ou do beat do Celery sem toda a infraestrutura definida na env."""
+    validar_infraestrutura_obrigatoria(contexto="Celery Worker")
 
 
 @task_prerun.connect

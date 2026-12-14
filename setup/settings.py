@@ -336,7 +336,7 @@ CELERY_WORKER_HIJACK_ROOT_LOGGER = False
 
 # Executa tasks Celery sincronamente (sem broker) por padrão para facilitar testes locais.
 # Em modo síncrono, uma falha da IA ou do SMTP não deve virar erro 500 para o usuário.
-CELERY_TASK_ALWAYS_EAGER = os.environ.get('CELERY_TASK_ALWAYS_EAGER', 'True') == 'True'
+CELERY_TASK_ALWAYS_EAGER = _parse_bool_env('CELERY_TASK_ALWAYS_EAGER', default=True)
 CELERY_TASK_EAGER_PROPAGATES = False
 
 # CORS — apenas as origens do front-end configuradas (a autenticação é por JWT no header).
