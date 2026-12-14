@@ -39,6 +39,8 @@ nav:
       - Index: Transicao/index.md
       - Manual do Usuário: Transicao/manual_usuario.md
       - Operação, logs, cache e LGPD: Transicao/operacao_lgpd.md
+      - O que mudou: Transicao/mudancas.md
+      - Deploy de homologação e monitoramento: Transicao/deploy_homologacao.md
 
 extra_css:
   - css/extra.css
